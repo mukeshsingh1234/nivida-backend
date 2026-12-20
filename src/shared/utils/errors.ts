@@ -26,6 +26,10 @@ export const ERROR_CODES = {
   SIGNATURE_INVALID: { status: 401, message: 'Invalid signature.' },
   SOURCE_NAME_TAKEN: { status: 409, message: 'A source with this name already exists.' },
   JOB_NOT_DEAD: { status: 409, message: 'Only failed jobs can be replayed.' },
+  PHONE_TAKEN: {
+    status: 409,
+    message: 'This mobile number is already used by another account.',
+  },
   INTERNAL_ERROR: {
     status: 500,
     message: 'Something went wrong on our side. Please try again in a few minutes.',
@@ -92,7 +96,7 @@ export class ForbiddenError extends AppError {
 }
 
 export class ConflictError extends AppError {
-  constructor(code: 'CHANNEL_EXISTS' | 'SOURCE_NAME_TAKEN' | 'JOB_NOT_DEAD') {
+  constructor(code: 'CHANNEL_EXISTS' | 'SOURCE_NAME_TAKEN' | 'JOB_NOT_DEAD' | 'PHONE_TAKEN') {
     super(code);
   }
 }

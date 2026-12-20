@@ -386,6 +386,7 @@ This appendix lists every endpoint with its request, response, status codes and 
 | SIGNATURE\_INVALID | 401 | Invalid signature. | Webhook without a valid provider signature |
 | SOURCE\_NAME\_TAKEN | 409 | A source with this name already exists. | Admin adds a duplicate source |
 | JOB\_NOT\_DEAD | 409 | Only failed jobs can be replayed. | Replay on a job that is not dead |
+| PHONE\_TAKEN | 409 | This mobile number is already used by another account. | PATCH /me with a phone another user has (users.phone is unique) |
 | INTERNAL\_ERROR | 500 | Something went wrong on our side. Please try again in a few minutes. | Anything unexpected (details only in logs) |
 
 A.3 to A.6 list the endpoints. Each block shows the request, the success response and the errors that endpoint can return besides 500\.
@@ -442,8 +443,11 @@ GET 200 OK
 { "id": 812, "email": "owner@sharmabuilders.in", "name": "Rakesh Sharma",
   "phone": "+919876543210", "role": "user", "created_at": "2026-12-18T06:10:00Z" }
 
-PATCH request (all fields optional)
-{ "name": "Rakesh Sharma", "phone": "+919876543210" }    phone: E.164 Indian number
+PATCH request (all fields optional; null clears a field)
+{ "name": "Rakesh Sharma", "phone": "+919876543210" }    name: 1 to 100 chars, trimmed
+                                                          phone: Indian mobile; 9876543210,
+                                                          919876543210 or +919876543210 are
+                                                          accepted and stored as +919876543210
 ```
 
 PATCH 200 OK  \-\> same shape as GET
@@ -451,7 +455,9 @@ PATCH 200 OK  \-\> same shape as GET
 ```
 Errors
 401 UNAUTHENTICATED    "Please sign in to continue."
+409 PHONE_TAKEN        "This mobile number is already used by another account."
 422 VALIDATION_ERROR   "Enter a 10-digit mobile number."
+422 VALIDATION_ERROR   "Enter your name." / "Name can be at most 100 characters."
 ```
 
 #### GET /me/profile and PUT /me/profile

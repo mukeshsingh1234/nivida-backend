@@ -1,24 +1,36 @@
 import type { RequestHandler } from 'express';
 
 import '../../types/express';
-import { UnauthenticatedError } from '../utils/errors';
+import { ForbiddenError, UnauthenticatedError } from '../utils/errors';
+import { verifySessionToken } from '../utils/session-token';
 
 export const SESSION_COOKIE = 'nv_session';
 
 /**
- * STUB (Phase 1 task 1): only checks that the nv_session cookie is present and keeps it on
- * res.locals.sessionToken. Verifying the JWT and loading the user comes in task 3 (accounts).
- * Needs cookie-parser to run before it.
+ * Reads the nv_session cookie, verifies the JWT and puts { id, role } on res.locals.user.
+ * No cookie, or an expired or invalid token: 401 UNAUTHENTICATED. Needs cookie-parser before it.
  */
-export function requireAuth(): RequestHandler {
+export function requireAuth(secret: string): RequestHandler {
   return (req, res, next) => {
     const cookies = req.cookies as Record<string, unknown> | undefined;
     const token = cookies?.[SESSION_COOKIE];
-    if (typeof token !== 'string' || token.length === 0) {
+    const user = typeof token === 'string' ? verifySessionToken(token, secret) : undefined;
+    if (!user) {
       next(new UnauthenticatedError());
       return;
     }
-    res.locals.sessionToken = token;
+    res.locals.user = user;
+    next();
+  };
+}
+
+/** After requireAuth: only role = admin passes, everyone else gets 403 FORBIDDEN. */
+export function requireAdmin(): RequestHandler {
+  return (_req, res, next) => {
+    if (res.locals.user?.role !== 'admin') {
+      next(new ForbiddenError());
+      return;
+    }
     next();
   };
 }

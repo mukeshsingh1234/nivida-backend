@@ -19,6 +19,18 @@ const envSchema = z.object({
     .string()
     .regex(/^\d+(b|kb|mb)$/, 'must look like 100kb')
     .default('100kb'),
+  JWT_SECRET: z
+    .string({ error: 'is required' })
+    .min(32, 'must be at least 32 characters; generate one with: openssl rand -base64 48'),
+  SMTP_HOST: z.string({ error: 'is required' }).min(1, 'is required'),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+  SMTP_SECURE: z
+    .enum(['true', 'false'], { error: 'must be true or false' })
+    .default('false')
+    .transform((value) => value === 'true'),
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASS: z.string().min(1).optional(),
+  MAIL_FROM: z.string({ error: 'is required' }).min(3, 'is required'),
   QUEUE_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(2000),
   QUEUE_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(5),
   APP_VERSION: z.string().min(1).default('0.0.0-dev'),

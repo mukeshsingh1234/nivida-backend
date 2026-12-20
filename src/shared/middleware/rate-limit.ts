@@ -10,6 +10,8 @@ export type RateLimitOptions = {
   message?: string;
   /** What to count by; defaults to the client IP. For example the email for OTP requests. */
   key?: (req: Request) => string;
+  /** Called each time a request is refused, for example to count it in a metric. */
+  onLimited?: (req: Request) => void;
 };
 
 /**
@@ -24,6 +26,7 @@ export function createRateLimit(options: RateLimitOptions): RequestHandler {
     legacyHeaders: false,
     ...(options.key ? { keyGenerator: options.key } : {}),
     handler: (req, _res, next) => {
+      options.onLimited?.(req);
       const resetTime = (req as Request & { rateLimit?: { resetTime?: Date } }).rateLimit
         ?.resetTime;
       const retryAfterSeconds = resetTime

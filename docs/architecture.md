@@ -388,6 +388,7 @@ PostgreSQL holds all structured data, and the pgvector extension stores the tend
 | tender\_documents | url (TEXT), storage\_path (TEXT), sha256 (CHAR 64), size\_bytes (BIGINT), protection\_status (enum), extracted\_text (TEXT) | PK id; FK version\_id; index sha256 (AI cache) |
 | tender\_ai | summary (TEXT), fields\_json (JSONB, schema in 10.3), model (VARCHAR), embedding (VECTOR 1536\) | PK \= FK tender\_id; HNSW index on embedding |
 | users | name (VARCHAR), email (CITEXT), phone (VARCHAR 15), role (user / admin), created\_at | PK id; unique email; unique phone |
+| otp\_codes | code\_hash (bcrypt), expires\_at, failed\_attempts (INT), locked\_until (TIMESTAMPTZ), created\_at | PK email (CITEXT); one row per email, deleted after a successful login |
 | business\_profiles | description (TEXT), base\_embedding and embedding (VECTOR 1536, original and feedback-adjusted), match\_threshold (REAL), feedback\_stats (JSONB), states (TEXT\[\]), min\_value, max\_value (NUMERIC), types (opportunity\_type\[\]) | PK id; FK user\_id; HNSW index on embedding |
 | matches | score (REAL 0-1), reason (TEXT), created\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id) |
 | feedback | signal (relevant / not\_relevant / opened / saved / ignored), reason (feedback\_reason), channel (email / whatsapp / web), created\_at, updated\_at | PK id; FK user\_id, tender\_id, match\_id, notification\_id; unique (user\_id, tender\_id, signal) |
