@@ -168,7 +168,8 @@ type JobHandler = (job: Job) => Promise<Result<void, JobError>>;            // m
 // A handler that throws is treated as retryable.
 
 // Now: DbQueue, in-process. publish() inserts one row per subscribed group in queue_jobs
-// (id, topic, consumer_group, payload, status, attempts, next_run_at, locked_at, last_error)
+// (id, topic, consumer_group, payload, status, attempts, next_run_at, locked_at, lock_token,
+// last_error)
 // and runs pg_notify in the same transaction, so the dispatcher wakes only when it commits;
 // it also polls every QUEUE_POLL_INTERVAL_MS. Status is pending, running, done or dead
 // ("failed" = pending with attempts > 0). The dispatcher takes due jobs with

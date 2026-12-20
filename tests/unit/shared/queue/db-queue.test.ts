@@ -38,7 +38,7 @@ const aJob = (overrides: Partial<JobRow> = {}): JobRow => ({
   group: 'matcher',
   payload: { correlation_id: 'run-42', tender_id: 9812 },
   attempts: 1,
-  lockedAt: new Date('2026-12-20T09:30:00Z'),
+  lockToken: '6f1c2b0e-8d1a-4c55-9a43-1f0e2d3c4b5a',
   ...overrides,
 });
 

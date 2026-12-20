@@ -10,7 +10,8 @@ export type JobRow = {
   group: string;
   payload: JobPayload;
   attempts: number;
-  lockedAt: Date;
+  /** Proves this run still owns the job (see markDone). */
+  lockToken: string;
 };
 
 export type PendingStats = { topic: string; pending: number; oldestDueAgeSeconds: number };
@@ -63,10 +64,11 @@ export class QueueRepository {
       consumer_group: string;
       payload: JobPayload;
       attempts: number;
-      locked_at: Date;
+      lock_token: string;
     }>(
       `UPDATE queue_jobs
-       SET status = 'running', locked_at = now(), attempts = attempts + 1, updated_at = now()
+       SET status = 'running', locked_at = now(), lock_token = gen_random_uuid(),
+           attempts = attempts + 1, updated_at = now()
        WHERE id IN (
          SELECT id FROM queue_jobs
          WHERE status = 'pending' AND next_run_at <= now()
@@ -75,7 +77,7 @@ export class QueueRepository {
          LIMIT $2
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, topic, consumer_group, payload, attempts, locked_at`,
+       RETURNING id, topic, consumer_group, payload, attempts, lock_token`,
       [keys, limit],
     );
     return rows.map((row) => ({
@@ -84,38 +86,41 @@ export class QueueRepository {
       group: row.consumer_group,
       payload: row.payload,
       attempts: row.attempts,
-      lockedAt: row.locked_at,
+      lockToken: row.lock_token,
     }));
   }
 
   /*
-   * The three updates below only touch the row if this run still owns it (same locked_at).
+   * The three updates below only touch the row if this run still owns it (same lock_token).
+   * A token, not locked_at: Postgres keeps microseconds, a JS Date only milliseconds.
    * If the lease expired and another dispatcher took the job, a late result is ignored.
    */
 
   async markDone(job: JobRow): Promise<void> {
     await this.db.query(
-      `UPDATE queue_jobs SET status = 'done', locked_at = NULL, last_error = NULL, updated_at = now()
-       WHERE id = $1 AND status = 'running' AND locked_at = $2`,
-      [job.id, job.lockedAt],
+      `UPDATE queue_jobs
+       SET status = 'done', locked_at = NULL, lock_token = NULL, last_error = NULL, updated_at = now()
+       WHERE id = $1 AND status = 'running' AND lock_token = $2`,
+      [job.id, job.lockToken],
     );
   }
 
   async markRetry(job: JobRow, delayMs: number, error: string): Promise<void> {
     await this.db.query(
       `UPDATE queue_jobs
-       SET status = 'pending', locked_at = NULL, last_error = $3, updated_at = now(),
-           next_run_at = now() + make_interval(secs => $4::double precision / 1000)
-       WHERE id = $1 AND status = 'running' AND locked_at = $2`,
-      [job.id, job.lockedAt, error, delayMs],
+       SET status = 'pending', locked_at = NULL, lock_token = NULL, last_error = $3,
+           updated_at = now(), next_run_at = now() + make_interval(secs => $4::double precision / 1000)
+       WHERE id = $1 AND status = 'running' AND lock_token = $2`,
+      [job.id, job.lockToken, error, delayMs],
     );
   }
 
   async markDead(job: JobRow, error: string): Promise<void> {
     await this.db.query(
-      `UPDATE queue_jobs SET status = 'dead', locked_at = NULL, last_error = $3, updated_at = now()
-       WHERE id = $1 AND status = 'running' AND locked_at = $2`,
-      [job.id, job.lockedAt, error],
+      `UPDATE queue_jobs
+       SET status = 'dead', locked_at = NULL, lock_token = NULL, last_error = $3, updated_at = now()
+       WHERE id = $1 AND status = 'running' AND lock_token = $2`,
+      [job.id, job.lockToken, error],
     );
   }
 
@@ -128,7 +133,7 @@ export class QueueRepository {
       `UPDATE queue_jobs
        SET status = CASE WHEN attempts >= $2 THEN 'dead'::queue_job_status
                          ELSE 'pending'::queue_job_status END,
-           locked_at = NULL, next_run_at = now(), updated_at = now(),
+           locked_at = NULL, lock_token = NULL, next_run_at = now(), updated_at = now(),
            last_error = 'lease expired: the process running this job stopped'
        WHERE status = 'running'
          AND locked_at < now() - make_interval(secs => $1::double precision / 1000)`,

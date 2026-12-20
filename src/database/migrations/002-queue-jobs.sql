@@ -13,6 +13,8 @@ CREATE TABLE queue_jobs (
   attempts       INT              NOT NULL DEFAULT 0,
   next_run_at    TIMESTAMPTZ      NOT NULL DEFAULT now(),
   locked_at      TIMESTAMPTZ,
+  -- New value on every claim; a run may only finish the job while the token is still its own.
+  lock_token     UUID,
   last_error     TEXT,
   created_at     TIMESTAMPTZ      NOT NULL DEFAULT now(),
   updated_at     TIMESTAMPTZ      NOT NULL DEFAULT now()
