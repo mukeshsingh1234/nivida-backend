@@ -19,6 +19,8 @@ const envSchema = z.object({
     .string()
     .regex(/^\d+(b|kb|mb)$/, 'must look like 100kb')
     .default('100kb'),
+  QUEUE_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(2000),
+  QUEUE_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(5),
   APP_VERSION: z.string().min(1).default('0.0.0-dev'),
   GIT_COMMIT: z.string().min(1).default('unknown'),
 });

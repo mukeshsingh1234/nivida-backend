@@ -64,12 +64,10 @@ describe('runMigrations', () => {
     const { rows } = await db.query<{ version: string; name: string; checksum: string }>(
       'SELECT version, name, checksum FROM schema_migrations',
     );
+    const checksum = expect.stringMatching(/^[0-9a-f]{64}$/);
     expect(rows).toEqual([
-      {
-        version: '001',
-        name: '001-extensions.sql',
-        checksum: expect.stringMatching(/^[0-9a-f]{64}$/),
-      },
+      { version: '001', name: '001-extensions.sql', checksum },
+      { version: '002', name: '002-queue-jobs.sql', checksum },
     ]);
     const tz = await db.query<{ TimeZone: string }>('SHOW timezone');
     expect(tz.rows[0]?.TimeZone).toBe('UTC');
