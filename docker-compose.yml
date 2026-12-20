@@ -1,0 +1,60 @@
+# Local stack: docker compose up -d
+# postgres + minio + mailpit for development. The app service is optional:
+# docker compose --profile app up -d --build
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: nivida
+      POSTGRES_PASSWORD: nivida
+      POSTGRES_DB: nivida
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nivida -d nivida']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: nivida
+      MINIO_ROOT_PASSWORD: nivida-dev-secret
+    ports:
+      - '9000:9000' # S3 API
+      - '9001:9001' # web console
+    volumes:
+      - minio-data:/data
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - '1025:1025' # SMTP
+      - '8025:8025' # web UI: http://localhost:8025
+
+  app:
+    profiles: ['app']
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      METRICS_PORT: 9100
+      DATABASE_URL: postgres://nivida:nivida@postgres:5432/nivida
+      FRONTEND_ORIGIN: http://localhost:3000
+      LOG_LEVEL: info
+    ports:
+      - '4000:4000'
+      - '127.0.0.1:9100:9100'
+
+volumes:
+  postgres-data:
+  minio-data:

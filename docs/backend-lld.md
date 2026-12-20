@@ -18,21 +18,24 @@ This document describes how the Nivida backend is built inside: architecture sty
 
 ## 2. Folder Structure
 
-The code is organised by module (bounded context), not by technical type, so all code for one part of the business lives together. Inside each module the files follow the Hills & Quills layers: router, middleware, service and repository. One entry file, src/app.ts, starts the Express server, the scheduler and the queue dispatcher in the same process.
+The code is organised by module (bounded context), not by technical type, so all code for one part of the business lives together. Inside each module the files follow the Hills & Quills layers: router, middleware, service and repository. One entry file, src/server.ts, starts the Express server, the scheduler and the queue dispatcher in the same process; src/app.ts builds the Express apps (public API and internal /metrics) without listening, so tests can use them directly.
 
 ```
 nivida-backend/
 ├── src/
-│   ├── app.ts                        # one process: Express server + scheduler + queue dispatcher
+│   ├── server.ts                     # entry point, one process: Express server + scheduler + queue dispatcher
+│   ├── app.ts                        # builds the Express apps (API on PORT, /metrics on METRICS_PORT)
 │   ├── config/env.ts                 # environment variables validated with zod (dotenv)
 │   ├── database/
 │   │   ├── db.ts                     # pg pool and transaction helper
-│   │   └── migrations/               # 001-tables.sql, 002-pgvector.sql, ...
+│   │   ├── migrator.ts, migrate.ts   # migration runner (schema_migrations table) and npm run migrate
+│   │   └── migrations/               # 001-extensions.sql, 002-<name>.sql, ...
 │   ├── shared/
 │   │   ├── queue/                    # queue.ts (interface), db-queue.ts (in-process + PostgreSQL)
 │   │   ├── ai/                       # llm.client.ts, embedding.client.ts, rate-limiter.ts, cache.ts
 │   │   ├── storage/                  # object-store.ts (upload, download, encryption)
-│   │   ├── middleware/               # auth, admin, error, rate-limit, validate-request, request-id
+│   │   ├── middleware/               # auth, admin, error, rate-limit, validate-request, request-id, http-metrics
+│   │   ├── metrics/                  # metrics.ts: the generic metrics of Appendix B.4
 │   │   └── utils/                    # logger.ts (winston), errors.ts, result.ts (neverthrow)
 │   ├── modules/
 │   │   ├── collector/             # Collector
