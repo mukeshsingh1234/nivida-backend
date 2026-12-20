@@ -253,20 +253,14 @@ describe('DbQueue on PostgreSQL', () => {
     });
 
     it('takes back a job whose process died mid-run and runs it again', async () => {
-      // First process: claims the job and "crashes" (the handler never returns).
-      const crashed = newQueue({ leaseMs: 300 });
-      let started = false;
-      crashed.subscribe('tender.created', 'matcher', async () => {
-        started = true;
-        return new Promise(() => undefined);
-      });
-      await crashed.start();
-      await crashed.publish('tender.created', payload(1));
-      await waitFor(() => started, { what: 'first run' });
-      queues.splice(queues.indexOf(crashed), 1); // a crashed process is never stopped cleanly
+      // The state a crashed process leaves behind: the job is running, its lease is old.
+      await db.query(
+        `INSERT INTO queue_jobs (topic, consumer_group, payload, status, attempts, locked_at)
+         VALUES ('tender.created', 'matcher', '{"correlation_id":"crash-1","tender_id":1}',
+                 'running', 1, now() - interval '11 minutes')`,
+      );
 
-      // Second process after the restart.
-      const restarted = newQueue({ leaseMs: 300 });
+      const restarted = newQueue();
       const { seen, handler } = recorder();
       restarted.subscribe('tender.created', 'matcher', handler);
       await restarted.start();
@@ -276,6 +270,37 @@ describe('DbQueue on PostgreSQL', () => {
       });
       expect(seen).toHaveLength(1);
       expect(seen[0]?.attempt).toBe(2);
+    });
+
+    it('leaves a running job alone while its lease is still valid', async () => {
+      await db.query(
+        `INSERT INTO queue_jobs (topic, consumer_group, payload, status, attempts, locked_at)
+         VALUES ('tender.created', 'matcher', '{"correlation_id":"busy"}', 'running', 1, now())`,
+      );
+      const queue = newQueue();
+      const { seen, handler } = recorder();
+      queue.subscribe('tender.created', 'matcher', handler);
+      await queue.start();
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(seen).toHaveLength(0);
+      expect((await jobs())[0]?.status).toBe('running');
+    });
+
+    it('makes a crashed job dead if that was its last attempt', async () => {
+      await db.query(
+        `INSERT INTO queue_jobs (topic, consumer_group, payload, status, attempts, locked_at)
+         VALUES ('tender.created', 'matcher', '{"correlation_id":"x"}', 'running', 5,
+                 now() - interval '11 minutes')`,
+      );
+      const queue = newQueue();
+      queue.subscribe('tender.created', 'matcher', succeed);
+      await queue.start();
+
+      expect((await jobs())[0]).toMatchObject({
+        status: 'dead',
+        last_error: 'lease expired: the process running this job stopped',
+      });
     });
 
     it('hands jobs published before any group subscribed to the groups that exist at start', async () => {
