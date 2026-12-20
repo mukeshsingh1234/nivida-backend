@@ -1,0 +1,88 @@
+# CLAUDE.md — nivida-backend
+
+Read this first in every session. It tells you what this repo is, where the design lives and the rules the code must follow. If something here and the docs disagree, the docs in `docs/` win; tell the developer and update this file.
+
+## What Nivida is
+
+Nivida collects government tenders from portals (uktenders, CPPP, GeM and others), reads the tender and its documents with AI, matches each tender to the businesses it fits, and alerts those users on WhatsApp and email. Users give feedback (Relevant / Not relevant) and the ranking learns from it.
+
+This repo is the **backend only**. The web app is a separate repo, `nivida-frontend`, and talks to this backend only through the REST API under `/api/v1`.
+
+## Read before you write code
+
+| Doc | Read it for |
+| --- | --- |
+| `docs/architecture.md` | The whole system: events, data model, scaling, NFRs (high level design) |
+| `docs/backend-lld.md` | How this repo is built: folder structure, layers, interfaces, API, testing, phases |
+| `docs/backend-lld.md` Appendix A | Exact request, response, status codes and error messages of every endpoint |
+| `docs/backend-lld.md` Appendix B | Every Prometheus metric and alert rule |
+| `docs/backend-lld.md` Appendix C | Duplicate detection (discovery, not final) |
+| `docs/coding-guidelines.md` | How to write code in this repo |
+
+Before starting a task, read the sections of `backend-lld.md` that the task touches. Do not invent endpoints, fields, tables or error codes that are not in the docs; if one is needed, say so and propose the doc change first.
+
+## Stack
+
+- TypeScript 5 (strict) on Node.js 22
+- Express 5, zod for validation, neverthrow for `Result` values
+- PostgreSQL 16 + pgvector via node-postgres (`pg`); plain SQL, numbered migration files
+- In-process queue behind a `Queue` interface, persisted in the `queue_jobs` table (`DbQueue`); Redis can replace it later
+- S3-compatible object storage (MinIO locally)
+- jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client
+- Jest + ts-jest, Supertest, Testcontainers, nock; ESLint; GitHub Actions
+
+Use the same dependencies as Hills & Quills wherever they fit. Ask before adding a new dependency.
+
+## Architecture in one paragraph
+
+A **modular monolith**: one Node.js process (`src/app.ts`) runs the Express server, the scheduler and the queue dispatcher. Business code is split into five modules under `src/modules/`: `collector`, `processor`, `matcher`, `notifier`, `accounts`. Each module has the same four layers: **router → middleware → service → repository**. Modules are separated well enough that any of them can later become its own service.
+
+## Rules that must not be broken
+
+1. **Layers.** Router: routes only, no logic, no SQL. Middleware: auth, admin check, zod validation, rate limit, signatures. Service: all business logic, returns `Result`, never throws for expected errors. Repository: the only place with SQL.
+2. **Module boundaries.** A module never imports another module's repository or touches its tables. Modules talk through the queue, or through another module's public service exported from its `index.ts`.
+3. **Queue.** Always use the `Queue` interface from `src/shared/queue/queue.ts`, never `DbQueue` directly. A data change and its queue job are written in the same transaction. Every job handler must be idempotent.
+4. **Errors.** Use the error codes and messages from Appendix A. Error body is always `{ "error": { "code", "message", "details?", "request_id" } }`. Unexpected errors return 500 with no internal details.
+5. **Config.** All settings come from env vars validated in `src/config/env.ts`. No secrets in code. Add every new variable to `.env.example`.
+6. **Time.** UTC everywhere in code and DB. Convert to IST only for display fields in responses.
+7. **Migrations.** New change = new numbered SQL file. Never edit a migration that is merged.
+8. **External services** (LLM, embeddings, WhatsApp, email, portals) are never called in tests. Use fakes, nock or recorded responses.
+9. **Metrics.** Only the metrics in Appendix B, with their exact names and labels. Never use user_id, tender_id or email as a label.
+10. **Tender status** changes only through `changeStatus(tender, event)` in the processor (Section 9).
+
+## Folder map
+
+```
+src/app.ts                 one process: server + scheduler + queue dispatcher
+src/config/env.ts          env vars (zod)
+src/database/              db.ts (pool, transaction helper), migrations/
+src/shared/                queue/, ai/, storage/, middleware/, utils/ (logger, errors, result)
+src/modules/<module>/      <module>.router.ts, .middleware.ts, .service.ts, .repository.ts, index.ts
+tests/                     unit/, integration/, e2e/, fixtures/
+```
+
+## Commands
+
+These are the planned scripts. If one does not exist yet, create it in `package.json` when setting up the project.
+
+```
+npm install
+docker compose up -d          # postgres (pgvector), minio, mailpit
+npm run migrate               # run SQL migrations
+npm run dev                   # start app with reload
+npm run lint                  # eslint
+npm run typecheck             # tsc --noEmit
+npm test                      # unit tests
+npm run test:integration      # Testcontainers + Supertest
+npm run test:e2e              # full stack
+```
+
+Before saying a task is done: `npm run lint`, `npm run typecheck` and the relevant tests must pass.
+
+## How to work in this repo
+
+- Work phase by phase as in `backend-lld.md` Section 8. Current phase: **Phase 1 — Foundation**. Update this line when a phase is finished.
+- One task = one branch = one pull request. Keep PRs small enough to review in one sitting.
+- Write or update tests in the same PR as the code.
+- If the design needs to change, stop and say so. The change goes into `docs/` first, then the code.
+- Commit messages follow `docs/coding-guidelines.md`.
