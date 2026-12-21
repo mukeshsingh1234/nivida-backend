@@ -1,0 +1,54 @@
+import { config as loadDotenv } from 'dotenv';
+import { z } from 'zod';
+
+/**
+ * Every setting of the app comes from here. Add a new variable to this schema and to .env.example
+ * in the same change. Values are validated once at start-up; a missing or bad value stops the app.
+ */
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  METRICS_PORT: z.coerce.number().int().min(1).max(65535).default(9100),
+  DATABASE_URL: z
+    .string({ error: 'is required' })
+    .regex(/^postgres(ql)?:\/\//, 'must be a postgres:// connection URL'),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  FRONTEND_ORIGIN: z.url({ error: 'must be the URL of the frontend, e.g. http://localhost:3000' }),
+  LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
+  JSON_BODY_LIMIT: z
+    .string()
+    .regex(/^\d+(b|kb|mb)$/, 'must look like 100kb')
+    .default('100kb'),
+  APP_VERSION: z.string().min(1).default('0.0.0-dev'),
+  GIT_COMMIT: z.string().min(1).default('unknown'),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+export class EnvError extends Error {
+  constructor(readonly problems: string[]) {
+    super(`Invalid environment variables:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    this.name = 'EnvError';
+  }
+}
+
+/** Validates a set of variables. Pure, so tests can pass any object. Throws EnvError. */
+export function parseEnv(source: Record<string, string | undefined>): Env {
+  const result = envSchema.safeParse(source);
+  if (result.success) return result.data;
+  const problems = result.error.issues.map((issue) => {
+    const name = issue.path.join('.') || '(root)';
+    return `${name}: ${issue.message}`;
+  });
+  throw new EnvError(problems);
+}
+
+let cached: Env | undefined;
+
+/** Loads .env outside production, validates process.env once and caches the result. */
+export function loadEnv(): Env {
+  if (cached) return cached;
+  if (process.env.NODE_ENV !== 'production') loadDotenv({ quiet: true });
+  cached = parseEnv(process.env);
+  return cached;
+}

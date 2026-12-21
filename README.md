@@ -15,16 +15,31 @@ This is a modular monolith in TypeScript (Node.js 22, Express 5, PostgreSQL 16 +
 
 ## Getting started
 
-Setup steps will be added in Phase 1 (Foundation). The plan is:
+Needs Node.js 22 (`nvm use`) and Docker.
 
 ```
 cp .env.example .env
-docker compose up -d
+docker compose up -d          # postgres (pgvector) :5432, minio :9000/:9001, mailpit :1025/:8025
 npm install
 npm run migrate
-npm run dev
+npm run dev                   # API on http://localhost:4000, metrics on http://localhost:9100/metrics
 ```
+
+Check it: `curl localhost:4000/health` returns `{"status":"ok","db":"ok","version":"0.0.0-dev"}`.
+
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Start the app with reload (tsx) |
+| `npm run build` / `npm start` | Compile to `dist/` / run the compiled app |
+| `npm run migrate` | Apply pending SQL migrations from `src/database/migrations` |
+| `npm run lint` | ESLint (including layer and module rules) and Prettier check |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm test` | Unit tests |
+| `npm run test:integration` | Integration tests on PostgreSQL in Testcontainers (needs Docker) |
+| `npm run test:coverage` | Unit + integration with coverage (needs Docker) |
+
+To run the app itself in Docker as well: `docker compose --profile app up -d --build`.
 
 ## Status
 
-Phase 1 — Foundation, not started.
+Phase 1 — Foundation, in progress: project setup done (task 1 of 3); queue and accounts next.

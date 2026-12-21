@@ -43,7 +43,7 @@ Use only the dependencies listed above. Ask before adding a new one.
 
 ## Architecture in one paragraph
 
-A **modular monolith**: one Node.js process (`src/app.ts`) runs the Express server, the scheduler and the queue dispatcher. Business code is split into five modules under `src/modules/`: `collector`, `processor`, `matcher`, `notifier`, `accounts`. Each module has the same four layers: **router → middleware → service → repository**. Modules are separated well enough that any of them can later become its own service.
+A **modular monolith**: one Node.js process (`src/server.ts`, which uses the apps built in `src/app.ts`) runs the Express server, the scheduler and the queue dispatcher. Business code is split into five modules under `src/modules/`: `collector`, `processor`, `matcher`, `notifier`, `accounts`. Each module has the same four layers: **router → middleware → service → repository**. Modules are separated well enough that any of them can later become its own service.
 
 ## Rules that must not be broken
 
@@ -61,10 +61,11 @@ A **modular monolith**: one Node.js process (`src/app.ts`) runs the Express serv
 ## Folder map
 
 ```
-src/app.ts                 one process: server + scheduler + queue dispatcher
+src/server.ts              entry point, one process: server + scheduler + queue dispatcher
+src/app.ts                 builds the Express apps (API, internal /metrics); does not listen
 src/config/env.ts          env vars (zod)
-src/database/              db.ts (pool, transaction helper), migrations/
-src/shared/                queue/, ai/, storage/, middleware/, utils/ (logger, errors, result)
+src/database/              db.ts (pool, transaction helper), migrator.ts, migrate.ts, migrations/
+src/shared/                queue/, ai/, storage/, middleware/, metrics/, utils/ (logger, errors, result)
 src/modules/<module>/      <module>.router.ts, .middleware.ts, .service.ts, .repository.ts, index.ts
 tests/                     unit/, integration/, e2e/, fixtures/
 ```

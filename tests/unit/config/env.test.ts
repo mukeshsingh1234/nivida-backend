@@ -1,0 +1,67 @@
+import { EnvError, parseEnv } from '../../../src/config/env';
+
+const valid = {
+  DATABASE_URL: 'postgres://nivida:nivida@localhost:5432/nivida',
+  FRONTEND_ORIGIN: 'http://localhost:3000',
+};
+
+function problemsOf(source: Record<string, string | undefined>): string[] {
+  try {
+    parseEnv(source);
+  } catch (error) {
+    if (error instanceof EnvError) return error.problems;
+    throw error;
+  }
+  throw new Error('expected parseEnv to fail');
+}
+
+describe('parseEnv', () => {
+  it('applies the defaults when only the required variables are set', () => {
+    expect(parseEnv(valid)).toEqual({
+      ...valid,
+      NODE_ENV: 'development',
+      PORT: 4000,
+      METRICS_PORT: 9100,
+      DB_POOL_MAX: 10,
+      LOG_LEVEL: 'info',
+      JSON_BODY_LIMIT: '100kb',
+      APP_VERSION: '0.0.0-dev',
+      GIT_COMMIT: 'unknown',
+    });
+  });
+
+  it('turns numeric strings into numbers', () => {
+    const env = parseEnv({ ...valid, PORT: '8080', METRICS_PORT: '9200', DB_POOL_MAX: '20' });
+    expect(env).toMatchObject({ PORT: 8080, METRICS_PORT: 9200, DB_POOL_MAX: 20 });
+  });
+
+  it('names every missing required variable', () => {
+    const problems = problemsOf({});
+    expect(problems).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^DATABASE_URL: /),
+        expect.stringMatching(/^FRONTEND_ORIGIN: /),
+      ]),
+    );
+  });
+
+  it('fails with a readable message that lists each problem', () => {
+    expect(() => parseEnv({ FRONTEND_ORIGIN: valid.FRONTEND_ORIGIN })).toThrow(
+      /Invalid environment variables:\n {2}- DATABASE_URL: /,
+    );
+  });
+
+  it.each([
+    ['DATABASE_URL', 'mysql://localhost/nivida'],
+    ['FRONTEND_ORIGIN', 'not-a-url'],
+    ['PORT', 'abc'],
+    ['PORT', '70000'],
+    ['NODE_ENV', 'staging'],
+    ['LOG_LEVEL', 'verbose'],
+    ['JSON_BODY_LIMIT', 'lots'],
+  ])('rejects a bad %s (%s)', (name, value) => {
+    expect(problemsOf({ ...valid, [name]: value })).toEqual([
+      expect.stringMatching(new RegExp(`^${name}: `)),
+    ]);
+  });
+});
