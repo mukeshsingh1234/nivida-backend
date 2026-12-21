@@ -90,7 +90,7 @@ Before saying a task is done: `npm run lint`, `npm run typecheck` and the releva
 
 ## How to work in this repo
 
-- Work phase by phase as in the Phase-wise Development Plan of `backend-lld.md`. Current phase: **Phase 1 — Foundation**. Update this line when a phase is finished.
+- Work phase by phase as in the Phase-wise Development Plan of `backend-lld.md`. Current phase: **Phase 1 — Foundation**: all three tasks (setup, queue, accounts) merged; waiting for the phase review before Phase 2 starts. Update this line when a phase is finished.
 - One task = one branch = one pull request. Keep PRs small enough to review in one sitting.
 - Write or update tests in the same PR as the code.
 - If the design needs to change, stop and say so. The change goes into `docs/` first, then the code.
