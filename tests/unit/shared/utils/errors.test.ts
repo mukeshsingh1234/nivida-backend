@@ -27,6 +27,7 @@ describe('ERROR_CODES', () => {
       SIGNATURE_INVALID: 401,
       SOURCE_NAME_TAKEN: 409,
       JOB_NOT_DEAD: 409,
+      PHONE_TAKEN: 409,
       INTERNAL_ERROR: 500,
     });
   });

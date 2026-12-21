@@ -35,6 +35,7 @@ This document lists every endpoint with its request, response, status codes and 
 | OTP\_LOCKED | 429 | Too many wrong codes. Try again in 15 minutes. | 5 wrong codes in a row |
 | RATE\_LIMITED | 429 | Too many requests. Please wait a minute and try again. | express-rate-limit; Retry-After header is set |
 | CHANNEL\_EXISTS | 409 | This channel is already added. | Same type added twice |
+| PHONE\_TAKEN | 409 | This mobile number is already used by another account. | PATCH /me with a phone another user has (users.phone is unique) |
 | CHANNEL\_CODE\_INVALID | 400 | That code didn't match. Check the latest message we sent. | Wrong channel verification code |
 | FEEDBACK\_LINK\_INVALID | 410 | This link has expired. Open the tender in Nivida to give feedback. | Feedback token expired or changed |
 | SIGNATURE\_INVALID | 401 | Invalid signature. | Webhook without a valid provider signature |
@@ -96,8 +97,11 @@ GET 200 OK
 { "id": 812, "email": "owner@sharmabuilders.in", "name": "Rakesh Sharma",
   "phone": "+919876543210", "role": "user", "created_at": "2026-12-18T06:10:00Z" }
 
-PATCH request (all fields optional)
-{ "name": "Rakesh Sharma", "phone": "+919876543210" }    phone: E.164 Indian number
+PATCH request (all fields optional; null clears a field)
+{ "name": "Rakesh Sharma", "phone": "+919876543210" }    name: 1 to 100 chars, trimmed
+                                                          phone: Indian mobile; 9876543210,
+                                                          919876543210 or +919876543210 are
+                                                          accepted and stored as +919876543210
 ```
 
 PATCH 200 OK  \-\> same shape as GET
@@ -105,7 +109,9 @@ PATCH 200 OK  \-\> same shape as GET
 ```
 Errors
 401 UNAUTHENTICATED    "Please sign in to continue."
+409 PHONE_TAKEN        "This mobile number is already used by another account."
 422 VALIDATION_ERROR   "Enter a 10-digit mobile number."
+422 VALIDATION_ERROR   "Enter your name." / "Name can be at most 100 characters."
 ```
 
 ### GET /me/profile and PUT /me/profile

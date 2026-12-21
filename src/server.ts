@@ -6,6 +6,8 @@ import type { Server } from 'node:http';
 import { createApp, createMetricsApp } from './app';
 import { EnvError, loadEnv } from './config/env';
 import { createDb, pingDb } from './database/db';
+import { createAccountsModule } from './modules/accounts';
+import { createSmtpMailer } from './shared/email/mailer';
 import { createMetrics } from './shared/metrics/metrics';
 import { DbQueue } from './shared/queue/db-queue';
 import { logger } from './shared/utils/logger';
@@ -32,9 +34,24 @@ async function main(): Promise<void> {
     pollIntervalMs: env.QUEUE_POLL_INTERVAL_MS,
     concurrency: env.QUEUE_CONCURRENCY,
   });
+  const mailer = createSmtpMailer({
+    host: env.SMTP_HOST,
+    port: env.SMTP_PORT,
+    secure: env.SMTP_SECURE,
+    user: env.SMTP_USER,
+    pass: env.SMTP_PASS,
+    from: env.MAIL_FROM,
+  });
   // Modules are created here with (db, queue) and subscribe their handlers before start().
+  const accounts = createAccountsModule(db, {
+    mailer,
+    jwtSecret: env.JWT_SECRET,
+    registry: metrics.registry,
+  });
 
-  const apiHttp = createServer(createApp({ env, metrics, checkDb: () => pingDb(db) }));
+  const apiHttp = createServer(
+    createApp({ env, metrics, checkDb: () => pingDb(db), apiRouters: [accounts.router] }),
+  );
   const metricsHttp = createServer(createMetricsApp(metrics));
 
   await listen(apiHttp, env.PORT);

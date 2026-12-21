@@ -3,6 +3,9 @@ import { EnvError, parseEnv } from '../../../src/config/env';
 const valid = {
   DATABASE_URL: 'postgres://nivida:nivida@localhost:5432/nivida',
   FRONTEND_ORIGIN: 'http://localhost:3000',
+  JWT_SECRET: 'unit-test-secret-that-is-at-least-32-chars',
+  SMTP_HOST: 'localhost',
+  MAIL_FROM: 'Nivida <no-reply@nivida.local>',
 };
 
 function problemsOf(source: Record<string, string | undefined>): string[] {
@@ -25,11 +28,17 @@ describe('parseEnv', () => {
       DB_POOL_MAX: 10,
       LOG_LEVEL: 'info',
       JSON_BODY_LIMIT: '100kb',
+      SMTP_PORT: 1025,
+      SMTP_SECURE: false,
       QUEUE_POLL_INTERVAL_MS: 2000,
       QUEUE_CONCURRENCY: 5,
       APP_VERSION: '0.0.0-dev',
       GIT_COMMIT: 'unknown',
     });
+  });
+
+  it('reads SMTP_SECURE=true as true', () => {
+    expect(parseEnv({ ...valid, SMTP_SECURE: 'true' }).SMTP_SECURE).toBe(true);
   });
 
   it('turns numeric strings into numbers', () => {
@@ -43,6 +52,9 @@ describe('parseEnv', () => {
       expect.arrayContaining([
         expect.stringMatching(/^DATABASE_URL: /),
         expect.stringMatching(/^FRONTEND_ORIGIN: /),
+        expect.stringMatching(/^JWT_SECRET: /),
+        expect.stringMatching(/^SMTP_HOST: /),
+        expect.stringMatching(/^MAIL_FROM: /),
       ]),
     );
   });
@@ -63,6 +75,8 @@ describe('parseEnv', () => {
     ['JSON_BODY_LIMIT', 'lots'],
     ['QUEUE_POLL_INTERVAL_MS', '10'],
     ['QUEUE_CONCURRENCY', '0'],
+    ['JWT_SECRET', 'too-short'],
+    ['SMTP_SECURE', 'yes'],
   ])('rejects a bad %s (%s)', (name, value) => {
     expect(problemsOf({ ...valid, [name]: value })).toEqual([
       expect.stringMatching(new RegExp(`^${name}: `)),

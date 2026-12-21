@@ -1,0 +1,147 @@
+import { randomInt } from 'node:crypto';
+
+import bcrypt from 'bcryptjs';
+
+import { withTransaction } from '../../database/db';
+import type { Db } from '../../database/db';
+import type { Mailer } from '../../shared/email/mailer';
+import { AppError, ConflictError, UnauthenticatedError } from '../../shared/utils/errors';
+import { logger } from '../../shared/utils/logger';
+import { err, ok } from '../../shared/utils/result';
+import type { Result } from '../../shared/utils/result';
+import { signSessionToken } from '../../shared/utils/session-token';
+import type { AccountsMetrics } from './accounts.metrics';
+import type { AccountsRepository } from './accounts.repository';
+import type { UpdateMeInput } from './accounts.schemas';
+import type { User } from './accounts.types';
+
+/** A code is valid for 10 minutes (api-contracts.md, expires_in = 600). */
+export const OTP_TTL_SECONDS = 600;
+/** 5 wrong codes in a row lock the email for 15 minutes. */
+export const OTP_MAX_FAILURES = 5;
+export const OTP_LOCK_MS = 15 * 60_000;
+
+export type AccountsServiceDeps = {
+  db: Db;
+  repo: AccountsRepository;
+  mailer: Mailer;
+  metrics: AccountsMetrics;
+  jwtSecret: string;
+  /** bcrypt cost for OTP hashes. Lower only in tests. */
+  otpHashRounds?: number;
+  now?: () => Date;
+  /** Makes the 6-digit code. Replaced in tests to know the code. */
+  generateCode?: () => string;
+};
+
+export type { User } from './accounts.types';
+
+export type LoginResult = { user: User; isNew: boolean; token: string };
+
+/** What happened inside the verify transaction. A wrong code commits its new count. */
+type VerifyOutcome =
+  { kind: 'wrong'; locked: boolean } | { kind: 'login'; user: User; created: boolean };
+
+const sixDigits = (): string => String(randomInt(0, 1_000_000)).padStart(6, '0');
+
+export class AccountsService {
+  private readonly now: () => Date;
+  private readonly generateCode: () => string;
+  private readonly rounds: number;
+
+  constructor(private readonly deps: AccountsServiceDeps) {
+    this.now = deps.now ?? (() => new Date());
+    this.generateCode = deps.generateCode ?? sixDigits;
+    this.rounds = deps.otpHashRounds ?? 10;
+  }
+
+  /**
+   * Sends a new code to the email. Answers the same way whether the email has an account,
+   * so nobody can find out who uses Nivida. A locked email gets no new code until the lock ends.
+   */
+  async requestOtp(email: string): Promise<Result<{ expiresIn: number }, AppError>> {
+    const existing = await this.deps.repo.findOtp(email);
+    if (existing?.lockedUntil && existing.lockedUntil > this.now()) {
+      return ok({ expiresIn: OTP_TTL_SECONDS });
+    }
+    const code = this.generateCode();
+    const codeHash = await bcrypt.hash(code, this.rounds);
+    const expiresAt = new Date(this.now().getTime() + OTP_TTL_SECONDS * 1000);
+    await this.deps.repo.saveOtp(email, codeHash, expiresAt);
+    await this.deps.mailer.send({
+      to: email,
+      subject: 'Your Nivida sign-in code',
+      text:
+        `Your Nivida sign-in code is ${code}.\n\n` +
+        'It expires in 10 minutes. If you did not ask for it, you can ignore this email.',
+    });
+    this.deps.metrics.otpRequests.inc({ outcome: 'sent' });
+    logger.info('otp sent');
+    return ok({ expiresIn: OTP_TTL_SECONDS });
+  }
+
+  /** Checks the code; on success creates the user on first login and returns a session JWT. */
+  async verifyOtp(email: string, code: string): Promise<Result<LoginResult, AppError>> {
+    const result = await withTransaction<VerifyOutcome, AppError>(this.deps.db, async (tx) => {
+      const otp = await this.deps.repo.findOtpForUpdate(tx, email);
+      if (!otp) return err(new AppError('OTP_INVALID'));
+
+      const now = this.now();
+      if (otp.lockedUntil && otp.lockedUntil > now) return err(new AppError('OTP_LOCKED'));
+      // An expired lock starts a fresh count.
+      const failures = otp.lockedUntil ? 0 : otp.failedAttempts;
+
+      if (otp.expiresAt <= now) return err(new AppError('OTP_INVALID'));
+
+      if (!(await bcrypt.compare(code, otp.codeHash))) {
+        const failed = failures + 1;
+        const locked = failed >= OTP_MAX_FAILURES;
+        await this.deps.repo.setOtpFailures(
+          tx,
+          email,
+          locked ? 0 : failed,
+          locked ? new Date(now.getTime() + OTP_LOCK_MS) : null,
+        );
+        // Ok so the transaction commits the new count; the error is returned below.
+        return ok({ kind: 'wrong' as const, locked });
+      }
+
+      await this.deps.repo.deleteOtp(tx, email);
+      const { user, created } = await this.deps.repo.findOrCreateUser(tx, email);
+      return ok({ kind: 'login' as const, user, created });
+    });
+
+    if (result.isErr()) {
+      const outcome = result.error.code === 'OTP_LOCKED' ? 'locked' : 'invalid';
+      this.deps.metrics.logins.inc({ outcome });
+      return err(result.error);
+    }
+    const value = result.value;
+    if (value.kind === 'wrong') {
+      this.deps.metrics.logins.inc({ outcome: value.locked ? 'locked' : 'invalid' });
+      return err(new AppError(value.locked ? 'OTP_LOCKED' : 'OTP_INVALID'));
+    }
+    this.deps.metrics.logins.inc({ outcome: 'success' });
+    logger.info('user signed in', { user_id: value.user.id, is_new: value.created });
+    const token = signSessionToken(
+      { id: value.user.id, role: value.user.role },
+      this.deps.jwtSecret,
+    );
+    return ok({ user: value.user, isNew: value.created, token });
+  }
+
+  /** A deleted account with a still-valid token counts as signed out. */
+  async getMe(userId: number): Promise<Result<User, AppError>> {
+    const user = await this.deps.repo.findUserById(userId);
+    return user ? ok(user) : err(new UnauthenticatedError());
+  }
+
+  async updateMe(userId: number, input: UpdateMeInput): Promise<Result<User, AppError>> {
+    const fields: { name?: string | null; phone?: string | null } = {};
+    if (input.name !== undefined) fields.name = input.name;
+    if (input.phone !== undefined) fields.phone = input.phone;
+    const updated = await this.deps.repo.updateUser(userId, fields);
+    if (updated === 'phone_taken') return err(new ConflictError('PHONE_TAKEN'));
+    return updated ? ok(updated) : err(new UnauthenticatedError());
+  }
+}

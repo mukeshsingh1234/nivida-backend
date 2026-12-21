@@ -27,6 +27,8 @@ npm run dev                   # API on http://localhost:4000, metrics on http://
 
 Check it: `curl localhost:4000/health` returns `{"status":"ok","db":"ok","version":"0.0.0-dev"}`.
 
+Sign in locally: `POST /api/v1/auth/otp/request` with `{"email": "you@example.com"}`, read the code in Mailpit (http://localhost:8025), then `POST /api/v1/auth/otp/verify` with the email and code. To make yourself admin: `UPDATE users SET role = 'admin' WHERE email = 'you@example.com';`
+
 | Script | What it does |
 | --- | --- |
 | `npm run dev` | Start the app with reload (tsx) |
@@ -42,4 +44,4 @@ To run the app itself in Docker as well: `docker compose --profile app up -d --b
 
 ## Status
 
-Phase 1 — Foundation, in progress: project setup and queue done (tasks 1 and 2 of 3); accounts next.
+Phase 1 — Foundation: project setup, queue and accounts (OTP login, /me) built (tasks 1 to 3); waiting for the phase review.
