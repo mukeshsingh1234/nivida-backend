@@ -42,4 +42,4 @@ To run the app itself in Docker as well: `docker compose --profile app up -d --b
 
 ## Status
 
-Phase 1 — Foundation, in progress: project setup done (task 1 of 3); queue and accounts next.
+Phase 1 — Foundation, in progress: project setup and queue done (tasks 1 and 2 of 3); accounts next.

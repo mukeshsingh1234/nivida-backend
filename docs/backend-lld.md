@@ -130,16 +130,30 @@ flowchart TB
 
 ```ts
 interface Queue {
-  publish(topic: Topic, payload: unknown, tx?: PoolClient): Promise<void>;  // same DB transaction
-  subscribe(topic: Topic, group: string, handler: JobHandler): void;
+  publish(topic: Topic, payload: JobPayload, tx?: PoolClient): Promise<void>;  // same DB transaction
+  subscribe(topic: Topic, group: string, handler: JobHandler): void;          // before start()
   start(): Promise<void>;                   // load pending jobs from the table, start dispatching
+  stop(): Promise<void>;                    // take no new jobs, wait for running ones (shutdown)
 }
 
-// Now: DbQueue, in-process. publish() inserts a row in queue_jobs (id, topic, payload, status,
-// attempts, next_run_at, last_error) and hands it to subscribers in memory. A handler that
-// succeeds marks the job done; a failure sets next_run_at with back-off (30 s, 2 min, 10 min,
-// 1 h); after 5 attempts the status is dead (DLQ, replayed from the admin page). On restart,
-// pending and failed jobs are loaded from the table, so nothing is lost. Later: RedisQueue.
+type JobPayload = { correlation_id: string } & Record<string, unknown>;     // ids, not objects
+type JobHandler = (job: Job) => Promise<Result<void, JobError>>;            // must be idempotent
+// JobError.retryable(...) -> retry with back-off; JobError.permanent(...) -> dead at once.
+// A handler that throws is treated as retryable.
+
+// Now: DbQueue, in-process. publish() inserts one row per subscribed group in queue_jobs
+// (id, topic, consumer_group, payload, status, attempts, next_run_at, locked_at, lock_token,
+// last_error)
+// and runs pg_notify in the same transaction, so the dispatcher wakes only when it commits;
+// it also polls every QUEUE_POLL_INTERVAL_MS. Status is pending, running, done or dead
+// ("failed" = pending with attempts > 0). The dispatcher takes due jobs with
+// FOR UPDATE SKIP LOCKED, so two processes never run the same job. A handler that succeeds
+// marks the job done; a failure sets next_run_at with back-off (30 s, 2 min, 10 min, 1 h);
+// after 5 attempts the status is dead (DLQ, replayed from the admin page). On restart,
+// pending jobs are loaded from the table, and a job left running longer than its lease
+// (10 min) belongs to a process that died, so it goes back to pending. A job published
+// while no group is subscribed is kept with consumer_group NULL and handed to the groups
+// that exist at the next start(). Later: RedisQueue.
 ```
 
 The other interfaces are in their module documents: [collector plugin](modules/collector.md#plugin-interface-code), [pipeline stage](modules/processor.md#pipeline-stage-interface-code), [alert channel](modules/notifier.md#channel-interface-code) and [scoring and feedback](modules/matcher.md#scoring-and-feedback-functions-code). How jobs are retried is in [Job Retry Handling](architecture.md#job-retry-handling).

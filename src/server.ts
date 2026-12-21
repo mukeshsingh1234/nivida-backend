@@ -1,5 +1,5 @@
 // Entry point: one process runs the API server and the metrics server.
-// The queue dispatcher (task 2) and the scheduler (Phase 2) start here too.
+// It also runs the queue dispatcher; the scheduler (Phase 2) will start here too.
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 
@@ -7,6 +7,7 @@ import { createApp, createMetricsApp } from './app';
 import { EnvError, loadEnv } from './config/env';
 import { createDb, pingDb } from './database/db';
 import { createMetrics } from './shared/metrics/metrics';
+import { DbQueue } from './shared/queue/db-queue';
 import { logger } from './shared/utils/logger';
 
 function listen(server: Server, port: number): Promise<void> {
@@ -27,16 +28,24 @@ async function main(): Promise<void> {
   const db = createDb({ connectionString: env.DATABASE_URL, max: env.DB_POOL_MAX });
   const metrics = createMetrics({ version: env.APP_VERSION, commit: env.GIT_COMMIT }, db);
 
+  const queue = new DbQueue(db, metrics, {
+    pollIntervalMs: env.QUEUE_POLL_INTERVAL_MS,
+    concurrency: env.QUEUE_CONCURRENCY,
+  });
+  // Modules are created here with (db, queue) and subscribe their handlers before start().
+
   const apiHttp = createServer(createApp({ env, metrics, checkDb: () => pingDb(db) }));
   const metricsHttp = createServer(createMetricsApp(metrics));
 
   await listen(apiHttp, env.PORT);
   await listen(metricsHttp, env.METRICS_PORT);
+  await queue.start();
   logger.info('server started', { port: env.PORT, metrics_port: env.METRICS_PORT });
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info('shutting down', { signal });
     await Promise.all([close(apiHttp), close(metricsHttp)]);
+    await queue.stop();
     await db.end();
     process.exit(0);
   };

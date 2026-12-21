@@ -307,8 +307,8 @@ status: ok | failed | blocked | layout_changed
 ### Dead jobs
 
 ```
-GET /admin/dlq?topic=notify.send   200
-{ "items": [ { "id": 55120, "topic": "notify.send", "attempts": 5,
+GET /admin/dlq?topic=match.found   200
+{ "items": [ { "id": 55120, "topic": "match.found", "attempts": 5,
                "last_error": "WhatsApp 131026: message undeliverable", "failed_at": "2026-12-18T05:41:00Z" } ] }
 
 POST /admin/dlq/55120/replay

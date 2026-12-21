@@ -6,6 +6,9 @@ import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom
  */
 export const HTTP_BUCKETS = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
 
+/** Buckets for job histograms, from metrics-and-alerts.md (naming and label rules). */
+export const JOB_BUCKETS = [0.5, 1, 5, 15, 30, 60, 120];
+
 export type BuildInfo = { version: string; commit: string };
 
 /** The counts nivida_db_pool_connections reads; pg's Pool has these fields. */
@@ -16,6 +19,10 @@ export type Metrics = {
   httpRequestsTotal: Counter<'route' | 'method' | 'status_class'>;
   httpRequestDuration: Histogram<'route' | 'method'>;
   httpRequestsInFlight: Gauge;
+  queueJobsProcessed: Counter<'topic' | 'outcome'>;
+  queueJobDuration: Histogram<'topic'>;
+  queueJobsPending: Gauge<'topic'>;
+  queueOldestPendingAge: Gauge<'topic'>;
   dbPoolConnections: Gauge<'state'>;
   /** operation is the repository method name. */
   dbQueryDuration: Histogram<'operation'>;
@@ -25,7 +32,7 @@ export type Metrics = {
 };
 
 /**
- * The generic metrics of metrics-and-alerts.md, except the queue ones (they come with the queue).
+ * The generic metrics of metrics-and-alerts.md.
  * Each call makes its own registry, so tests can build many apps. Names and labels must match
  * metrics-and-alerts.md exactly. When dbPool is given, the pool gauge reads it on every scrape.
  */
@@ -59,6 +66,31 @@ export function createMetrics(build: BuildInfo, dbPool?: DbPoolStats): Metrics {
     httpRequestsInFlight: new Gauge({
       name: 'nivida_http_requests_in_flight',
       help: 'HTTP requests being handled right now',
+      registers: [registry],
+    }),
+    queueJobsProcessed: new Counter({
+      name: 'nivida_queue_jobs_processed_total',
+      help: 'Queue jobs done; outcome is success, retry or dead',
+      labelNames: ['topic', 'outcome'],
+      registers: [registry],
+    }),
+    queueJobDuration: new Histogram({
+      name: 'nivida_queue_job_duration_seconds',
+      help: 'How long one queue job takes',
+      labelNames: ['topic'],
+      buckets: JOB_BUCKETS,
+      registers: [registry],
+    }),
+    queueJobsPending: new Gauge({
+      name: 'nivida_queue_jobs_pending',
+      help: 'Jobs waiting in the DbQueue',
+      labelNames: ['topic'],
+      registers: [registry],
+    }),
+    queueOldestPendingAge: new Gauge({
+      name: 'nivida_queue_oldest_pending_age_seconds',
+      help: 'Age of the oldest waiting job',
+      labelNames: ['topic'],
       registers: [registry],
     }),
     dbPoolConnections: new Gauge({

@@ -25,6 +25,8 @@ describe('parseEnv', () => {
       DB_POOL_MAX: 10,
       LOG_LEVEL: 'info',
       JSON_BODY_LIMIT: '100kb',
+      QUEUE_POLL_INTERVAL_MS: 2000,
+      QUEUE_CONCURRENCY: 5,
       APP_VERSION: '0.0.0-dev',
       GIT_COMMIT: 'unknown',
     });
@@ -59,6 +61,8 @@ describe('parseEnv', () => {
     ['NODE_ENV', 'staging'],
     ['LOG_LEVEL', 'verbose'],
     ['JSON_BODY_LIMIT', 'lots'],
+    ['QUEUE_POLL_INTERVAL_MS', '10'],
+    ['QUEUE_CONCURRENCY', '0'],
   ])('rejects a bad %s (%s)', (name, value) => {
     expect(problemsOf({ ...valid, [name]: value })).toEqual([
       expect.stringMatching(new RegExp(`^${name}: `)),
