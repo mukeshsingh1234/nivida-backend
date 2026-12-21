@@ -2,7 +2,7 @@
 
 Target design: AI-based government tender recommendation platform
 
-Mukesh Singh  |  21 December 2026  |  Version 2.5
+Mukesh Singh  |  21 December 2026  |  Version 2.6
 
 ## Introduction
 
@@ -263,6 +263,7 @@ erDiagram
         bigint tender_id PK
         text summary
         jsonb fields_json
+        int schema_version
         vector embedding
     }
     tender_versions {
@@ -378,7 +379,7 @@ erDiagram
 | collection\_runs | started\_at, finished\_at (TIMESTAMPTZ), status (run\_status), found\_count, new\_count (INT), http\_status (INT), error (TEXT) | PK id; FK source\_id; index (source\_id, started\_at) |
 | tender\_versions | version\_no (INT), changes\_json (JSONB), ai\_change\_note (TEXT), created\_at | PK id; FK tender\_id; unique (tender\_id, version\_no) |
 | tender\_documents | url (TEXT), storage\_path (TEXT), sha256 (CHAR 64), size\_bytes (BIGINT), protection\_status (enum), extracted\_text (TEXT) | PK id; FK version\_id; index sha256 (AI cache) |
-| tender\_ai | summary (TEXT), fields\_json (JSONB, schema in 10.3), model (VARCHAR), embedding (VECTOR 1536\) | PK \= FK tender\_id; HNSW index on embedding |
+| tender\_ai | summary (TEXT), fields\_json (JSONB, schema in AI Extraction Model below), schema\_version (INT), model (VARCHAR), embedding (VECTOR 1536\) | PK \= FK tender\_id; HNSW index on embedding |
 | users | name (VARCHAR), email (CITEXT), phone (VARCHAR 15), role (user / admin), created\_at | PK id; unique email; unique phone |
 | otp\_codes | code\_hash (bcrypt), expires\_at, failed\_attempts (INT), locked\_until (TIMESTAMPTZ), created\_at | PK email (CITEXT); one row per email, deleted after a successful login |
 | business\_profiles | description (TEXT), base\_embedding and embedding (VECTOR 1536, original and feedback-adjusted), match\_threshold (REAL), feedback\_stats (JSONB), states (TEXT\[\]), min\_value, max\_value (NUMERIC), types (opportunity\_type\[\]) | PK id; FK user\_id; HNSW index on embedding |
@@ -404,22 +405,128 @@ erDiagram
 
 ### AI Extraction Model
 
-The LLM must return this JSON shape. It is validated with a schema (zod); unknown or invalid values are set to null rather than guessed, and every field has a confidence value so low-confidence fields can be shown with a warning.
+The LLM reads the important parts of the tender documents and must return one JSON object in the shape below. The processor validates it with a zod schema. A value the AI cannot find, or one that does not fit the schema, is stored as null; we never let it guess. Every field also gets a confidence value and the page it came from, so the web app can show low-confidence values with a warning and a user can check the source.
+
+The fields are grouped by what a contractor looks at when deciding whether to bid. Most of them are optional, because many tenders (especially notice-only or locked ones) do not have them.
 
 ```
 {
-  "work_description": "string",          "work_type": "works | goods | services | consultancy",
-  "location": { "state": "string", "district": "string | null" },
-  "estimated_value_inr": "number | null", "emd_inr": "number | null", "tender_fee_inr": "number | null",
-  "eligibility": { "min_turnover_inr": "number | null", "experience_years": "number | null",
-                   "registration_class": "string | null", "similar_work": "string | null" },
-  "dates": { "bid_submission_end": "ISO date-time", "bid_opening": "ISO date-time | null",
-             "pre_bid_meeting": "ISO date-time | null" },
+  "schema_version": 2,
+
+  "identity": {
+    "nit_number": "string | null",              // tender / NIT reference number as printed
+    "department": "string | null",              // e.g. "PWD Uttarakhand"
+    "division": "string | null",                // office that issued it, e.g. "Construction Division, Vikasnagar"
+    "tender_type": "open | limited | single | global | null",
+    "bid_system": "single_cover | two_cover | three_cover | null",
+    "contract_type": "item_rate | percentage_rate | lump_sum | epc | rate_contract | null"
+  },
+
+  "work": {
+    "work_description": "string",               // one sentence in simple English
+    "work_type": "works | goods | services | consultancy",
+    "category": "string | null",                // e.g. "road", "building", "water supply", "IT hardware"
+    "keywords": ["string"],                     // 3-8 terms used for matching
+    "scope_items": [ { "item": "string", "quantity": "string | null" } ],   // top items from the scope / BOQ
+    "completion_period_days": "number | null",
+    "locations": [ { "state": "string", "district": "string | null",
+                     "block": "string | null", "village": "string | null",
+                     "site_text": "string | null" } ]   // one entry per site; LGD codes are added later by the processor
+  },
+
+  "money": {
+    "estimated_value_inr": "number | null",
+    "emd_inr": "number | null",
+    "emd_exemption": "string | null",           // e.g. "MSE and startups exempt"
+    "tender_fee_inr": "number | null",
+    "performance_security_percent": "number | null",
+    "payment_terms": "string | null",
+    "price_variation": "boolean | null",
+    "mobilisation_advance_percent": "number | null"
+  },
+
+  "eligibility": {
+    "registration_class": "string | null",      // e.g. "Class C or above, PWD Uttarakhand"
+    "min_turnover_inr": "number | null",
+    "turnover_years": "number | null",          // average over how many years
+    "experience_years": "number | null",
+    "similar_work": "string | null",            // e.g. "3 similar works of 40% value in last 5 years"
+    "required_certificates": ["string"],        // GST, PAN, EPF, ISO 9001, electrical licence ...
+    "jv_allowed": "boolean | null",
+    "local_preference": "string | null",        // e.g. "only contractors registered in Uttarakhand"
+    "mse_relaxation": "string | null"
+  },
+
+  "dates": {
+    "published_at": "ISO date-time | null",
+    "document_download_end": "ISO date-time | null",
+    "pre_bid_meeting": "ISO date-time | null",
+    "site_visit": "ISO date-time | null",
+    "bid_submission_end": "ISO date-time",
+    "bid_opening": "ISO date-time | null",
+    "financial_bid_opening": "ISO date-time | null"
+  },
+
+  "submission": {
+    "mode": "online | offline | both | null",
+    "physical_documents_by": "ISO date-time | null",   // hard copies still needed after e-submission
+    "documents_to_submit": ["string"]
+  },
+
+  "contact": {
+    "officer": "string | null",                 // public tendering officer as printed in the notice
+    "phone": "string | null",
+    "email": "string | null",
+    "address": "string | null"
+  },
+
   "documents_locked": "boolean",
   "summary": "3-4 lines in simple English",
-  "confidence": { "<field>": "0.0 - 1.0" }
+
+  "notable_points": [
+    { "title": "string", "detail": "string", "source_quote": "string", "page": "number | null" }
+  ],
+  "other_facts": [
+    { "label": "string", "value": "string", "page": "number | null" }
+  ],
+
+  "confidence": { "<field path>": "0.0 - 1.0" },
+  "source_pages": { "<field path>": "number" }
 }
 ```
+
+| Group | Why we need it |
+| :---- | :---- |
+| identity | Shown on the tender page; nit\_number and division also help duplicate detection |
+| work | Main input for matching: description, category, keywords and scope items go into the embedding; locations drive the state and district filters |
+| money | Value and EMD filters; EMD exemption and payment terms matter a lot to small firms |
+| eligibility | Lets us warn "you may not be eligible" before the user spends time on the documents |
+| dates | Deadline alerts and the days-left badge; pre-bid and site visit dates are often missed |
+| submission | Tells the user if hard copies are still needed, which is easy to miss |
+| contact | Who to call for clarifications; only the public officer details printed in the notice |
+| notable\_points, other\_facts | Things the fixed schema does not cover (below) |
+
+#### Notable points: what the AI thinks is special about this tender
+
+A fixed schema cannot cover everything. Tenders often have one or two conditions that decide whether a contractor bids, and they are different every time: work at high altitude that only runs from April to October, a mandatory site visit certificate, a reverse auction after the technical round, a heavy penalty for delay, a very short completion period, a material that must come from one approved plant. So the AI also fills notable\_points: up to 5 short points about what is unusual or important in this tender compared with a normal one of its type.
+
+The AI decides what goes here, but the processor applies these rules:
+
+* Each point must have a source\_quote copied from the document. The processor checks that the quote is really in the extracted text (spaces and case ignored). A point whose quote is not found is dropped, so the AI cannot make things up here.
+
+* At most 5 points, each title under 60 characters and each detail under 200 characters. Points that only repeat a schema field (value, EMD, closing date) are dropped.
+
+* Notable points are shown on the tender page as "Worth knowing" with the page number, and the first one can be used in the alert message.
+
+* Their text is added to the embedding input, so a profile that says "we do work in hill areas" can match a tender whose only hint of that is a notable point.
+
+* They are never used as hard filters, because they are free text.
+
+#### Other facts: structured data outside the schema
+
+other\_facts holds clear label and value pairs that the AI found but that have no field yet, for example "Defect liability period: 3 years" or "Number of lots: 4". They are stored and shown under "More details" on the tender page.
+
+They also tell us how the schema should grow. Every week a query counts the labels in other\_facts. A label that appears in many tenders (for example more than 20 percent of one portal's tenders) is added as a real field in the next schema\_version, with its prompt and validation. Old rows keep their schema\_version, so the code reads each row with the matching schema.
 
 ### Indexes and Retention
 

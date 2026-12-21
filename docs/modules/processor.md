@@ -26,13 +26,21 @@ flowchart TD
 | 3\. Amendment check | If it exists, compare tracked fields and document hashes; changes go to the amendment flow (below) | Change list or nothing |
 | 4\. Download documents | Fetch PDFs / ZIPs, store them in object storage, record SHA-256 hash | Stored files |
 | 5\. Extract text | Read text from PDFs; run OCR on scanned pages | Plain text |
-| 6\. AI extraction | LLM reads the text and returns fields as JSON plus a 3-4 line summary | Fields \+ summary |
+| 6\. AI extraction | LLM reads the text and returns the extraction schema (fields, summary, notable points, other facts); quotes of notable points are checked against the text | Fields \+ summary \+ notable points |
 | 7\. Embedding | Turn title \+ summary \+ key fields into a vector | Tender vector |
 | 8\. Save and publish | Save tender version 1, AI result and vector; publish tender.created | Event for matching |
 
 ## AI Reading of Tender Documents
 
-The LLM receives the important parts of the document (notice inviting tender, scope of work, eligibility, schedule) and must answer in a fixed JSON schema: work description, work type, location (state, district), estimated value, EMD, tender fee, eligibility (turnover, experience, registration class), important dates, and a summary in simple English. The answer is validated against the schema; missing or invalid fields are left empty instead of guessed. Results are cached by document hash, so the same document is never sent to the AI twice.
+The LLM receives the important parts of the document (notice inviting tender, scope of work, eligibility, schedule, special conditions) and must answer in the fixed JSON schema described in [AI Extraction Model](../architecture.md#ai-extraction-model): identity, work and locations, money, eligibility, dates, submission, contact, a summary in simple English, and two open parts, notable\_points and other\_facts.
+
+The answer is validated against the schema; missing or invalid fields are left empty instead of guessed. Results are cached by document hash, so the same document is never sent to the AI twice.
+
+After validation the processor does three more checks:
+
+* **Notable points are verified.** Each point's source\_quote must be found in the extracted text (spaces and case ignored), otherwise the point is dropped. At most 5 points are kept, and points that only repeat a schema field are removed.
+* **Locations are resolved.** Each district, block and village name is matched to its LGD code, which is used by the matcher and by duplicate detection.
+* **Embedding input is built.** Title, summary, category, keywords, scope items, locations and the notable points are joined into one text and sent to the embedding model.
 
 ## Password-Protected and Login-Only Documents
 

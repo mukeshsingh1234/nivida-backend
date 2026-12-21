@@ -192,11 +192,18 @@ Errors
 { "id": 90412, "title": "...", "nit_number": "PWD/VKN/2026-27/114", "department": "PWD Uttarakhand",
   "state": "UK", "value": 2450000, "emd": 49000, "published_at": "2026-12-17T05:00:00Z",
   "closing_at": "2027-01-06T11:00:00Z", "status": "open",
+  "tender_fee": 1000, "completion_period_days": 180, "bid_opening_at": "2027-01-07T06:00:00Z",
   "summary": "RCC road with side drains on the Vikasnagar to Kalsi stretch.",
   "eligibility": ["Class C or above", "3 similar works in 5 years"],
+  "notable_points": [ { "title": "Site visit is mandatory",
+      "detail": "Bids without a site visit certificate from the AE are rejected.", "page": 4 } ],
+  "other_facts": [ { "label": "Defect liability period", "value": "3 years", "page": 9 } ],
+  "low_confidence_fields": ["completion_period_days"],
   "documents": [ { "name": "NIT.pdf", "url": "https\://...", "protection": "none" } ],
   "sources": [ { "portal": "uktenders.gov.in", "url": "https\://..." } ],
   "amendments": [ { "at": "2026-12-28T09:00:00Z", "change": "closing date moved to 6 Jan" } ] }
+
+notable_points and other_facts can be empty lists. low_confidence_fields lists the fields the AI was less than 70 percent sure of, so the web app can mark them.
 
 Errors
 401 UNAUTHENTICATED
