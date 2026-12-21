@@ -183,7 +183,7 @@ const pipeline: Stage[] = [normalize, identify, amendmentCheck, downloadDocument
                            extractText, aiExtract, embed, saveAndPublish];
 ```
 
-TenderContext carries the raw tender, the existing tender (if any), documents, extracted text, AI fields and vector. A stage returns "stop" when the tender needs no more work (for example, an unchanged tender already seen). Each stage is unit tested alone. PDF text is read with pdfjs-dist and scanned pages with tesseract.js.
+TenderContext carries the raw tender, the existing tender (if any), documents, extracted text, AI fields and vector. A stage returns "stop" when the tender needs no more work (for example, an unchanged tender already seen). Each stage is unit tested alone. PDF text is read with pdfjs-dist and scanned pages with PaddleOCR (see Technology Choices in the [High Level Design](../architecture.md) for how it runs).
 
 ## Related
 

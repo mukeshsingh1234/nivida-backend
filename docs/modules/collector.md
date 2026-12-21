@@ -43,7 +43,7 @@ classDiagram
 | Collector interface | fetch(since) returns a list of raw tenders; health() reports ok, down or blocked |
 | Plugins | WebsiteCollector (HTML pages with CSS/XPath selectors and paging), ApiJsonCollector (JSON APIs with a field map); later RssCollector, EmailCollector |
 | Source registry | Table sources: name, type, URL, settings (JSON), schedule, active flag. Adding a portal of a known type needs only a new row |
-| Scheduler | Runs each source on its own schedule (busy portals every 10 minutes, quiet ones hourly) |
+| Scheduler | Runs each source on its own schedule (busy portals every 10 minutes, quiet ones hourly). Only one run per source at a time and only one retry - see Collection Runs and Retries |
 | Bot detection | Every response is classified (ok, rate limited, JavaScript only, blocked, CAPTCHA, layout changed) and the collector works around the protection - see Handling bot detection |
 | Output | Publishes one tender.collected event per raw tender; records every run in collection\_runs |
 
@@ -62,6 +62,34 @@ event tender.collected:
             "detail_url": "...", "document_urls": ["...pdf"], "collected_at": "..." }
 ```
 
+## Collection Runs and Retries
+
+The scheduler must not pile up work for a source. If a portal is down for a few hours and the scheduler kept creating a new run every 10 minutes, each with its own retries, one source would end up with many runs waiting and many failed rows left behind. So collection follows three rules.
+
+**1. One run per source at a time.** The sources table keeps next\_run\_at and running\_since. The scheduler picks a source only when next\_run\_at has passed and running\_since is empty, and it sets running\_since in the same UPDATE (FOR UPDATE SKIP LOCKED), so two ticks or two processes can never start the same source twice. If a run is still going when the next one is due, the new one is skipped, not queued, and nivida\_collector\_runs\_skipped\_total counts it. A run that has been going for more than 30 minutes is treated as dead and running\_since is cleared.
+
+**2. Only one retry.** A run that fails with a temporary error (timeout, connection error, HTTP 5xx) is tried once more after 2 minutes. If the retry also fails, the run is recorded as failed in collection\_runs and the source simply waits for its next scheduled time. There is no long retry chain, because the next scheduled run is the real retry.
+
+**3. Nothing is left behind.** Collection runs do not use queue\_jobs, so a failed run never becomes a dead job. The only record is one row in collection\_runs per run (with the retry counted in that row), and those rows are purged after 30 days. consecutive\_failures on the source counts failed runs in a row; it goes back to 0 after a good run. After 5 failed runs in a row the source is paused (the circuit breaker in Handling Bot Detection) and the admin is told, so the active flag is the last switch and not the only one.
+
+```mermaid
+flowchart TD
+    T["Scheduler tick (every minute)"] --> D{"next_run_at passed<br/>and running_since empty?"}
+    D -->|no| SK["Skip this source"]
+    D -->|yes| L["Set running_since (same UPDATE)"] --> RUN["Run collector plugin"]
+    RUN -->|ok| OK["collection_runs: ok<br/>consecutive_failures = 0"]
+    RUN -->|temporary error| W["Wait 2 minutes"] --> RE["Retry once"]
+    RE -->|ok| OK
+    RE -->|fails again| F["collection_runs: failed<br/>consecutive_failures + 1"]
+    F --> P{"5 failures in a row?"}
+    P -->|yes| PA["Pause source, alert admin"]
+    P -->|no| N["Wait for next schedule"]
+    OK --> E["Clear running_since,<br/>set next_run_at"]
+    N --> E
+```
+
+*One source: one run at a time, one retry, then wait for the next schedule*
+
 ## Handling Bot Detection
 
 Many government portals protect themselves from automated traffic with rate limits, JavaScript checks, CAPTCHAs and IP blocks. A collector that assumes every response is a normal page will either save nothing or keep hitting a site that has blocked it. Nivida treats protection as a normal outcome: the collector recognises what kind of protection it hit, works its way past it, and records what happened. The goal is that tenders keep flowing from every portal we need, while we never send more requests than a normal visitor would.
@@ -76,15 +104,15 @@ Many government portals protect themselves from automated traffic with rate limi
 | blocked | HTTP 403 or an "access denied" page | Start a new session through the next proxy in the source's pool; if every proxy is blocked, the circuit breaker pauses the source |
 | captcha | A CAPTCHA form appears on the page | Solve it: simple image and text CAPTCHAs (the most common kind on Indian portals) with OCR after cleaning the image; others through a CAPTCHA-solving service. Then repeat the request |
 | layout\_changed | HTTP 200 but the expected table or fields are missing | Alert the admin to update this source's selectors; keep the last good data |
-| error | Timeout, DNS or connection failure | Retry up to 3 times with back-off, then record the failure |
+| error | Timeout, DNS or connection failure | Retry once after 2 minutes, then record the failure and wait for the next schedule (see Collection Runs and Retries) |
 
 **Step 2 - Look like a normal visitor.** Each source has a browser profile in its config: a current browser user agent, normal browser headers, language en-IN, time zone Asia/Kolkata, and cookies kept for the whole session like a real visit. Requests to one site go one at a time with a random 2-6 second gap, and schedules are spread so a portal does not see a burst on the hour.
 
 **Step 3 - Proxy pool.** A source can have a proxy pool (Indian IPs). The collector keeps one proxy per session and moves to the next one only when it is blocked. The health of each proxy is tracked, and a proxy that keeps failing is dropped from the pool.
 
-**Step 4 - CAPTCHA solving.** The page's CAPTCHA image is cleaned (greyscale, threshold, noise removal) and read with OCR. If the portal rejects the answer, the collector tries again with a fresh CAPTCHA, up to 3 times, and then sends it to the CAPTCHA-solving service. Every solve is recorded with its method and cost.
+**Step 4 - CAPTCHA solving.** The page's CAPTCHA image is cleaned (greyscale, threshold, noise removal) and read with PaddleOCR. If the portal rejects the answer, the collector tries once more with a fresh CAPTCHA and then sends it to the CAPTCHA-solving service. Every solve is recorded with its method and cost.
 
-**Step 5 - Circuit breaker.** If a source still fails with blocked or captcha after the bypass methods (3 runs in a row), the breaker opens and the source is paused. After the pause one test request is made; if it succeeds the source returns to normal, otherwise the pause doubles. This stops us from wasting proxies and solver credit on a portal that is down for everyone.
+**Step 5 - Circuit breaker.** If a source still fails with blocked or captcha after the bypass methods (5 runs in a row, counted by consecutive\_failures), the breaker opens and the source is paused. After the pause one test request is made; if it succeeds the source returns to normal, otherwise the pause doubles. This stops us from wasting proxies and solver credit on a portal that is down for everyone.
 
 **Step 6 - Fallback sources.** Because collectors are plugins, a portal can also be covered another way: an official API or RSS feed, the portal's own email subscription, or an aggregator such as CPPP that republishes the same tenders. The fallback is used while the main source is paused.
 

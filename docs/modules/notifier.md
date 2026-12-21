@@ -36,11 +36,35 @@ classDiagram
 | :---- | :---- |
 | AlertChannel interface | send(user, message) returns a delivery result; supports(user) checks the user has that channel set up |
 | Plugins | EmailChannel (SMTP or Amazon SES), WhatsAppChannel (WhatsApp Business API with pre-approved templates); later SmsChannel, TelegramChannel |
-| User preferences | Each user picks channels and timing: instant alerts or a daily digest |
+| User preferences | Each user picks channels and timing: instant alerts or a daily digest. Every alert has an unsubscribe option - see Unsubscribe |
 | Templates | One template per channel and event type (new tender, amendment, cancellation) |
 | No duplicates | A unique key (user, tender, channel, event) stops the same alert being sent twice |
 | Reliability | Retries with exponential back-off, fallback channel and dead letter queue - see Alert Retry Mechanism |
 | Delivery log | Every message is stored in notifications with status: queued, sent, delivered, failed |
+
+## Unsubscribe
+
+Every alert we send, on every channel, gives the user an easy way to stop getting alerts. If stopping is hard, people press "Report spam" instead, and that is far worse for us. Gmail and other providers watch the share of mail that users mark as spam; above roughly 0.3 percent they start putting all mail from our domain in spam, including the OTP login emails, so nobody can sign in. On WhatsApp, users who block or report us lower our number's quality rating, and Meta can limit or switch off the number. An unsubscribe that works in one click costs us one user's alerts; a spam report can cost us the whole channel.
+
+| Channel | How the user stops alerts |
+| :---- | :---- |
+| Email | A visible "Unsubscribe from Nivida alerts" link in the footer of every alert email. The email also has the List-Unsubscribe and List-Unsubscribe-Post: List-Unsubscribe=One-Click headers (RFC 8058), so Gmail and Yahoo show their own Unsubscribe button next to the sender name |
+| WhatsApp | Every alert template ends with "Reply STOP to stop alerts" and has a "Stop alerts" quick-reply button. A STOP reply (also stop, unsubscribe, band karo) or the button arrives on POST /webhooks/whatsapp |
+| Web app | Settings has an on / off switch for every channel and a "Stop all alerts" switch |
+
+**How it works.**
+
+* The link in an email is /u/{token}. The token is signed and carries the channel id; it does not expire, because an unsubscribe link must keep working even in an old email. No login is needed.
+
+* Opening the link shows one confirm page with two choices: stop alerts on this channel, or stop all alerts. Mail clients that use the one-click header send POST /u/{token} directly, and that stops alerts on that channel at once without any page.
+
+* Unsubscribing sets alert\_channels.enabled to false and stores unsubscribed\_at and unsubscribed\_via. The notifier asks the accounts service for enabled channels before every send, so the change works from the next alert. Alerts already waiting in the queue for that channel are cancelled, not sent.
+
+* A spam complaint from the email provider (on POST /webhooks/email) is treated as an unsubscribe for that email channel, with unsubscribed\_via = spam\_complaint, and counted in nivida\_spam\_complaints\_total.
+
+* The user can turn alerts on again only from Settings in the web app. A WhatsApp channel turned on again needs a fresh opt-in message from the user, as WhatsApp requires.
+
+* OTP login emails are not alerts. They are sent only when the user asks for them, so they have no unsubscribe link and are not blocked by an unsubscribe.
 
 ## Alert Retry Mechanism
 

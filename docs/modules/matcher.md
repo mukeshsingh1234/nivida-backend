@@ -30,7 +30,7 @@ sequenceDiagram
     participant N as notifier
     Note over U,N: Onboarding (once)
     U->>W: write business paragraph
-    W->>M: PUT /me/profile (text, filters)
+    W->>M: PUT /me/business_profile (text, filters)
     M->>E: embed(text)
     E-->>M: profile vector
     M->>DB: save profile + vector

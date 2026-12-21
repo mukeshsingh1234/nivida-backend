@@ -2,7 +2,7 @@
 
 Target design: AI-based government tender recommendation platform
 
-Mukesh Singh  |  21 December 2026  |  Version 2.6
+Mukesh Singh  |  21 December 2026  |  Version 2.7
 
 ## Introduction
 
@@ -237,6 +237,9 @@ erDiagram
         jsonb config_json
         varchar schedule
         boolean active
+        timestamptz next_run_at
+        timestamptz running_since
+        int consecutive_failures
     }
     collection_runs {
         bigint id PK
@@ -308,6 +311,8 @@ erDiagram
         channel_type type
         varchar address
         boolean verified
+        boolean enabled
+        timestamptz unsubscribed_at
     }
     matches {
         bigint id PK
@@ -385,7 +390,7 @@ erDiagram
 | business\_profiles | description (TEXT), base\_embedding and embedding (VECTOR 1536, original and feedback-adjusted), match\_threshold (REAL), feedback\_stats (JSONB), states (TEXT\[\]), min\_value, max\_value (NUMERIC), types (opportunity\_type\[\]) | PK id; FK user\_id; HNSW index on embedding |
 | matches | score (REAL 0-1), reason (TEXT), created\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id) |
 | feedback | signal (relevant / not\_relevant / opened / saved / ignored), reason (feedback\_reason), channel (email / whatsapp / web), created\_at, updated\_at | PK id; FK user\_id, tender\_id, match\_id, notification\_id; unique (user\_id, tender\_id, signal) |
-| alert\_channels | type (channel\_type), address (VARCHAR), verified, enabled (BOOLEAN) | PK id; FK user\_id; unique (user\_id, type) |
+| alert\_channels | type (channel\_type), address (VARCHAR), verified, enabled (BOOLEAN), unsubscribed\_at (TIMESTAMPTZ), unsubscribed\_via (link / list\_header / whatsapp\_stop / spam\_complaint / settings) | PK id; FK user\_id; unique (user\_id, type) |
 | notifications | kind (new / amendment), status (notification\_status), attempts (INT), next\_retry\_at (TIMESTAMPTZ), last\_error (TEXT), idempotency\_key (CHAR 64\) | PK id; FK user\_id, channel\_id, tender\_id; unique idempotency\_key; index (status, next\_retry\_at) |
 | tender\_status\_history | from\_status, to\_status (tender\_status), event (VARCHAR), changed\_at | PK id; FK tender\_id |
 | queue\_jobs | topic (VARCHAR), payload (JSONB), status (pending / running / done / dead), attempts (INT), next\_run\_at (TIMESTAMPTZ), last\_error (TEXT), correlation\_id, created\_at | PK id; index (status, next\_run\_at); dead rows are the dead letter queue |
@@ -571,6 +576,8 @@ Alerts have their own retry rules (see the [notifier](modules/notifier.md)), but
 
 **2. Mark done only after success.** The dispatcher hands a due job to its subscriber. The job is marked done only after the handler's work is committed. If the process crashes, the job is still pending in the table and is picked up again on restart.
 
+**Collection is different.** Collection runs do not use the queue. Each source has at most one run at a time and one retry, and a failure is only a row in collection\_runs (see [Collection Runs and Retries](modules/collector.md#collection-runs-and-retries)).
+
 **3. Retry with back-off.** A failed job gets next_run_at in 30 seconds, then 2 minutes, 10 minutes and 1 hour.
 
 **4. Temporary and permanent errors.** Timeouts, AI rate limits and database errors are temporary and retried. A job that fails validation or points to data that does not exist is a poison job: retrying cannot fix it, so it goes straight to the dead letter queue and never blocks other jobs.
@@ -624,7 +631,7 @@ Phase 1 delivers tenders only. Other types are added after the tender product is
 | Database | PostgreSQL 16 + pgvector | Relational data and vector search in one database |
 | Document storage | S3-compatible object storage (MinIO in development) | Cheap storage for large PDFs and ZIPs |
 | Collection | cheerio for HTML, Playwright for JavaScript-only portals, proxy pool and CAPTCHA solving where portals block us | Works on plain and protected portals |
-| Text extraction | pdfjs-dist, tesseract.js OCR | Text PDFs and scanned PDFs |
+| Text extraction | pdfjs-dist; PaddleOCR (Baidu, open source) for scanned pages and CAPTCHA images | Text PDFs and scanned PDFs. PaddleOCR reads scanned Hindi and English pages much better than Tesseract. Open decision: run its ONNX models inside Node with onnxruntime-node, or run it as a small Python OCR service next to the app |
 | AI | LLM API (for example Claude or GPT) + embedding model | Field extraction, summaries, change notes, embeddings |
 | Alerts | nodemailer (SMTP or Amazon SES), WhatsApp Business API | Reliable email; WhatsApp needs approved templates |
 | Web | Next.js (nivida-frontend) + REST API | Onboarding, dashboard, feedback |

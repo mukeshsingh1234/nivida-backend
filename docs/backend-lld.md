@@ -168,16 +168,17 @@ All routes are under /api/v1. Request bodies and queries are validated with zod 
 | POST /auth/otp/verify | Public | Check code, create session cookie |
 | POST /auth/logout | User | End session |
 | GET, PATCH /me | User | Name, phone, account settings |
-| GET, PUT /me/profile | User | Business paragraph, states, value range, opportunity types |
-| GET, POST, DELETE /me/channels | User | Alert channels; POST sends a verification code |
+| GET, PUT /me/business_profile | User | Business paragraph, states, value range, opportunity types |
+| GET, POST, PATCH, DELETE /me/channels | User | Alert channels; POST sends a verification code; PATCH turns a channel on or off |
 | POST /me/channels/{id}/verify | User | Confirm channel with the code |
 | GET /recommendations | User | Ranked matches with score, reason and badges (amended, documents locked) |
 | GET /tenders/{id} | User | Tender detail, AI fields, documents, version history |
 | PUT, DELETE /tenders/{id}/save | User | Save or unsave a tender |
 | POST /feedback | User | {tender\_id, signal, reason?} from the dashboard |
 | GET, POST /f/{token} | Public (signed) | One-tap feedback from email; POST adds the reason |
+| GET, POST /u/{token} | Public (signed) | Unsubscribe link and one-click List-Unsubscribe target |
 | POST /me/feedback/reset | User | Reset learned preferences |
-| POST /webhooks/whatsapp | Provider (signed) | Quick-reply feedback and delivery status |
+| POST /webhooks/whatsapp | Provider (signed) | Quick-reply feedback, STOP replies and delivery status |
 | POST /webhooks/email | Provider (signed) | Delivery, bounce and complaint events |
 | GET, POST, PATCH /admin/sources | Admin | Manage sources and schedules |
 | GET /admin/sources/{id}/runs | Admin | Collection runs and bot-detection status |

@@ -66,6 +66,7 @@ Each module adds a few metrics that only make sense for it. They are created in 
 | collector | nivida\_collector\_run\_duration\_seconds | histogram; source | How long a full run of one portal takes |
 | collector | nivida\_collector\_tenders\_found\_total | counter; source | Tender rows seen on the portal |
 | collector | nivida\_collector\_last\_success\_timestamp\_seconds | gauge; source | Unix time of the last good run |
+| collector | nivida\_collector\_runs\_skipped\_total | counter; source | Scheduled runs skipped because the previous run of the source was still going |
 | collector | nivida\_collector\_source\_paused | gauge; source | 1 if an admin or the circuit breaker paused the source |
 | collector | nivida\_collector\_bypass\_total | counter; source, method, outcome | Bot-protection bypasses; method is browser, proxy, captcha\_ocr or captcha\_service |
 | collector | nivida\_captcha\_solver\_cost\_rupees\_total | counter | Money spent on the CAPTCHA-solving service |
@@ -85,6 +86,8 @@ Each module adds a few metrics that only make sense for it. They are created in 
 | notifier | nivida\_alerts\_dead\_total | counter; channel | Alerts that gave up after all retries |
 | notifier | nivida\_alert\_delay\_seconds | histogram; channel | Tender published to alert sent. NFR-4 target is 30 minutes |
 | notifier | nivida\_alert\_retries\_total | counter; channel | Retry attempts |
+| notifier | nivida\_unsubscribes\_total | counter; channel, via | Channels turned off; via is link, list\_header, whatsapp\_stop, spam\_complaint or settings |
+| notifier | nivida\_spam\_complaints\_total | counter; channel | Alerts the user reported as spam |
 | accounts | nivida\_otp\_requests\_total | counter; outcome | OTP requests; outcome is sent or rate\_limited |
 | accounts | nivida\_logins\_total | counter; outcome | Logins; outcome is success, invalid or locked |
 
@@ -110,6 +113,7 @@ We alert on what the user would feel (errors, slow pages, late alerts, missing t
 | DBPoolExhausted | nivida\_db\_pool\_connections{state="waiting"} \> 0 | 5m | warning | Long transactions, pool size |
 | EventLoopLag | max(nodejs\_eventloop\_lag\_seconds) \> 0.5 | 5m | warning | Sync work in a handler, a big JSON parse |
 | HighMemory | process\_resident\_memory\_bytes \> 1.5e9 | 15m | warning | Heap trend for a leak |
+| SpamComplaints | sum(increase(nivida\_spam\_complaints\_total{channel="email"}\[7d\])) / sum(increase(nivida\_alerts\_delivered\_total{channel="email"}\[7d\])) \> 0.001 | 1h | critical | Gmail starts sending us to spam near 0.3 percent; check alert volume and relevance, make the unsubscribe link more visible |
 | RelevantRateDrop | nivida\_feedback\_relevant\_ratio \< 0.4 | 1d | info | Matching quality fell; check recent changes |
 | LoginFailures | sum(rate(nivida\_logins\_total{outcome=\~"invalid\|locked"}\[10m\])) \> 1 | 10m | warning | Someone guessing OTPs; check IPs in logs |
 

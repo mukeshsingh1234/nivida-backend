@@ -2,6 +2,17 @@
 
 Read this first in every session. It tells you what this repo is, where the design lives and the rules the code must follow. If something here and the docs disagree, the docs in `docs/` win; tell the developer and update this file.
 
+## ⚠️ ALWAYS UPDATE THE DOCS WITH EVERY CHANGE
+
+**THIS IS THE MOST IMPORTANT RULE IN THIS REPO.**
+
+**WHENEVER YOU CHANGE ANYTHING — CODE, AN ENDPOINT, A FIELD, A TABLE, AN ERROR CODE, A METRIC, A DEPENDENCY, A FLOW OR A FOLDER — UPDATE THE MATCHING FILE IN `docs/` IN THE SAME PULL REQUEST.**
+
+- **The docs must always describe the code as it is now.** A PR that changes behaviour without changing the docs is not finished.
+- **If you are not sure which doc to change, search `docs/` for the name you changed and fix every place.**
+- **Mermaid diagrams are docs too: update them when the flow changes.**
+- **Say in the PR description which docs you updated.**
+
 ## What Nivida is
 
 Nivida collects government tenders from portals (uktenders, CPPP, GeM and others), reads the tender and its documents with AI, matches each tender to the businesses it fits, and alerts those users on WhatsApp and email. Users give feedback (Relevant / Not relevant) and the ranking learns from it.
@@ -36,7 +47,7 @@ Before starting a task, read `backend-lld.md` and the module document of the mod
 - In-process queue behind a `Queue` interface, persisted in the `queue_jobs` table (`DbQueue`); Redis can replace it later
 - S3-compatible object storage (MinIO locally)
 - jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client
-- Collection: cheerio, Playwright; PDFs: pdfjs-dist, tesseract.js
+- Collection: cheerio, Playwright; PDFs: pdfjs-dist; OCR: PaddleOCR (how it runs, ONNX in Node or a Python service, is still open; ask before adding it)
 - Jest + ts-jest, Supertest, Testcontainers, nock; ESLint; GitHub Actions
 
 Use only the dependencies listed above. Ask before adding a new one.
@@ -93,5 +104,6 @@ Before saying a task is done: `npm run lint`, `npm run typecheck` and the releva
 - Work phase by phase as in the Phase-wise Development Plan of `backend-lld.md`. Current phase: **Phase 1 — Foundation**: all three tasks (setup, queue, accounts) merged; waiting for the phase review before Phase 2 starts. Update this line when a phase is finished.
 - One task = one branch = one pull request. Keep PRs small enough to review in one sitting.
 - Write or update tests in the same PR as the code.
+- **Update the docs in the same PR as the code (see the rule at the top).**
 - If the design needs to change, stop and say so. The change goes into `docs/` first, then the code.
 - Commit messages follow `docs/coding-guidelines.md`.

@@ -41,6 +41,7 @@ This document lists every endpoint with its request, response, status codes and 
 | SIGNATURE\_INVALID | 401 | Invalid signature. | Webhook without a valid provider signature |
 | SOURCE\_NAME\_TAKEN | 409 | A source with this name already exists. | Admin adds a duplicate source |
 | JOB\_NOT\_DEAD | 409 | Only failed jobs can be replayed. | Replay on a job that is not dead |
+| UNSUBSCRIBE\_LINK\_INVALID | 400 | This unsubscribe link is not valid. You can turn off alerts in Settings. | Unsubscribe token with a bad signature or an unknown channel |
 | INTERNAL\_ERROR | 500 | Something went wrong on our side. Please try again in a few minutes. | Anything unexpected (details only in logs) |
 
 A.3 to A.6 list the endpoints. Each block shows the request, the success response and the errors that endpoint can return besides 500\.
@@ -114,7 +115,7 @@ Errors
 422 VALIDATION_ERROR   "Enter your name." / "Name can be at most 100 characters."
 ```
 
-### GET /me/profile and PUT /me/profile
+### GET /me/business_profile and PUT /me/business_profile
 
 The business paragraph and filters used for matching. Saving the profile re-computes the profile vector in a queue job, so new matches start within a minute.
 
@@ -153,6 +154,12 @@ POST /me/channels/32/verify   { "code": "551023" }
 ```
 
 DELETE /me/channels/32   204 No Content
+
+PATCH /me/channels/32   { "enabled": false }        turn alerts on this channel off or on
+200 OK -> { "id": 32, "type": "whatsapp", "verified": true, "enabled": false,
+            "unsubscribed_at": "2026-12-21T16:30:00Z", "unsubscribed_via": "settings" }
+
+GET /me/channels also returns unsubscribed_at and unsubscribed_via (null while the channel is on).
 
 ```
 Errors
@@ -253,6 +260,27 @@ Errors
 410 FEEDBACK_LINK_INVALID   "This link has expired. Open the tender in Nivida to give feedback."
 ```
 
+### GET /u/{token} and POST /u/{token}
+
+The unsubscribe link in every alert email, and the target of the List-Unsubscribe header. No login is needed; the signed token carries the channel id and does not expire. GET shows the confirm page data. POST stops alerts. A POST with the body List-Unsubscribe=One-Click (sent by Gmail, Yahoo and others) stops the channel the token belongs to.
+
+```
+GET /u/eyJjIjozMn0.Hk2...
+200 OK
+{ "channel": { "type": "email", "address": "o***@sharmabuilders.in" },
+  "already_unsubscribed": false }
+
+POST /u/eyJjIjozMn0.Hk2...
+{ "scope": "channel" }               scope: channel | all   (default channel)
+200 OK
+{ "message": "You won't get Nivida alerts on this email any more. You can turn them on again in Settings." }
+
+Errors
+400 UNSUBSCRIBE_LINK_INVALID   "This unsubscribe link is not valid. You can turn off alerts in Settings."
+```
+
+Unsubscribing twice is fine and returns the same 200.
+
 ### POST /me/feedback/reset
 
 204 No Content   (all of the user's feedback is cleared; matching goes back to profile only)
@@ -272,6 +300,8 @@ POST /webhooks/email        header X-Provider-Signature: ...
 
 Body: provider format, kept as-is in webhook_events for 30 days.
 We read delivery status (sent, delivered, read, failed) and button replies.
+WhatsApp: a STOP reply (stop, unsubscribe, band karo) or the "Stop alerts" button unsubscribes that channel.
+Email: a spam complaint event unsubscribes that email channel (unsubscribed_via = spam_complaint).
 ```
 
 200 OK   { "received": true }      (also for events we ignore, so the provider does not retry)
