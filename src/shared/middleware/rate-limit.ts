@@ -6,7 +6,7 @@ import { RateLimitedError } from '../utils/errors';
 export type RateLimitOptions = {
   windowMs: number;
   limit: number;
-  /** Message from Appendix A for this endpoint; defaults to the RATE_LIMITED message. */
+  /** Message from api-contracts.md for this endpoint; defaults to the RATE_LIMITED message. */
   message?: string;
   /** What to count by; defaults to the client IP. For example the email for OTP requests. */
   key?: (req: Request) => string;

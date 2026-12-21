@@ -32,7 +32,7 @@ export function createApp(deps: AppDeps): Express {
   app.use(express.json({ limit: deps.env.JSON_BODY_LIMIT }));
   app.use(requestLogContext());
 
-  // Appendix A.6: 200 when the database answers, 503 when it does not.
+  // api-contracts.md (Health and metrics): 200 when the database answers, 503 when it does not.
   app.get('/health', async (_req, res) => {
     if (await deps.checkDb()) {
       res.status(200).json({ status: 'ok', db: 'ok', version: deps.env.APP_VERSION });

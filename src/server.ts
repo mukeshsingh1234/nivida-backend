@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   logger.level = env.LOG_LEVEL;
 
   const db = createDb({ connectionString: env.DATABASE_URL, max: env.DB_POOL_MAX });
-  const metrics = createMetrics({ version: env.APP_VERSION, commit: env.GIT_COMMIT });
+  const metrics = createMetrics({ version: env.APP_VERSION, commit: env.GIT_COMMIT }, db);
 
   const apiHttp = createServer(createApp({ env, metrics, checkDb: () => pingDb(db) }));
   const metricsHttp = createServer(createMetricsApp(metrics));
