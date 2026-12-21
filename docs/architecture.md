@@ -2,7 +2,7 @@
 
 Target design: AI-based government tender recommendation platform
 
-Mukesh Singh  |  21 December 2026  |  Version 2.4
+Mukesh Singh  |  21 December 2026  |  Version 2.5
 
 ## Introduction
 
@@ -50,12 +50,17 @@ Nivida is an **event-driven modular monolith**. All backend code runs in one Nod
 flowchart TB
     SRC["Tender sources<br/>government websites, JSON APIs, later RSS and email"]
     subgraph APP["nivida-backend: one Node.js process (modular monolith)"]
-        COL["collector<br/>website, api_json, browser plugins"]
-        Q1[["Queue: tender.collected"]]
-        PRO["processor<br/>normalize, dedupe, amendment check,<br/>documents, text, AI fields, embedding"]
-        MAT["matcher<br/>profile vector vs tender vector,<br/>filters, score, feedback"]
-        Q2[["Queue: match.found, tender.amended"]]
-        NOT["notifier<br/>email, WhatsApp plugins, retries"]
+        subgraph TP["Scales with the number of tenders"]
+            COL["collector<br/>website, api_json, browser plugins"]
+            Q1[["Queue: tender.collected"]]
+            PRO["processor<br/>normalize, dedupe, amendment check,<br/>documents, text, AI fields, embedding"]
+        end
+        Q2[["Queue: tender.created, tender.amended"]]
+        subgraph UP["Scales with the number of users"]
+            MAT["matcher<br/>profile vector vs tender vector,<br/>filters, score, feedback"]
+            Q3[["Queue: match.found"]]
+            NOT["notifier<br/>email, WhatsApp plugins, retries"]
+        end
         ACC["accounts<br/>OTP login, profile, channels"]
         API["REST API /api/v1"]
     end
@@ -65,7 +70,7 @@ flowchart TB
     WEB["nivida-frontend<br/>web app"]
     USR["Business users"]
 
-    SRC --> COL --> Q1 --> PRO --> MAT --> Q2 --> NOT --> USR
+    SRC --> COL --> Q1 --> PRO --> Q2 --> MAT --> Q3 --> NOT --> USR
     PRO <--> AI
     PRO --> OBJ
     PRO <--> DB
@@ -76,6 +81,8 @@ flowchart TB
 ```
 
 *Target architecture: five modules in one process, connected by a queue*
+
+**Two scale planes.** The collector and processor do work per tender, so their load grows with the number of tenders and sources. The matcher and notifier do work per tender per user: one new tender can match hundreds of profiles and become hundreds of alerts, so their load grows with the number of users. That is why there is a queue between the processor and the matcher, not only in front of the notifier. The processor finishes a tender, saves it and publishes tender.created in the same transaction, then moves on to the next tender. It never waits for matching. When the user base grows, matching and alerting can fall behind or be scaled up on their own (more workers, or a separate process) without slowing down collection and AI reading, and a slow matcher only makes the tender.created queue longer.
 
 | Component | Responsibility | Main technology |
 | :---- | :---- | :---- |
@@ -542,10 +549,12 @@ The first release runs as one process, and that is enough for the expected volum
 | collector (browser) | JavaScript-only sources due | Run headless browsers in their own container, scaled to zero when idle | About 1 GB RAM per browser |
 | processor | Pending tender.collected jobs | Raise parallel jobs; then move the processor to its own process with Redis | Light CPU work apart from OCR |
 | AI calls | AI tokens per minute; pending AI work | Shared token bucket keeps calls under the provider limit; extra work waits in the queue | Cache by document hash |
-| matcher | Pending tender.created / tender.amended jobs | pgvector HNSW search takes milliseconds; read replica when search grows | |
-| notifier | Pending match.found jobs; retry queue | Per-channel limits; move bulk email to Amazon SES | Bounded by provider limits |
+| matcher | Pending tender.created / tender.amended jobs; number of users | Raise parallel matcher jobs; split the matching of one tender into batches of users; read replica when search grows; then its own process | Grows with users, not tenders. The queue in front of it keeps the processor running at its own pace |
+| notifier | Pending match.found jobs; retry queue | Per-channel limits; move bulk email to Amazon SES; scaled together with the matcher | Grows with users; bounded by provider limits |
 | REST API | CPU above 60 percent; request rate | Run 2 or more copies behind a load balancer | Stateless; sessions in cookies |
 | PostgreSQL | Connections, CPU, query time | Vertical first; then a read replica | PgBouncer when there are several processes |
+
+**Scale planes.** Two groups of modules grow for different reasons. Collector and processor follow the number of tenders and portals. Matcher and notifier follow the number of users, because each tender fans out to every matching profile. The tender.created and tender.amended queue sits between the two groups, so each group is scaled on its own signal and one group never slows the other.
 
 **When to split a module out.** If a module's queue lag or CPU stays high for days, it moves to its own process: the queue switches from DbQueue to Redis Streams (same interface), and the module's code does not change. Phase 6 of the [backend plan](backend-lld.md#phase-wise-development-plan) makes this decision from real load.
 

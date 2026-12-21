@@ -23,6 +23,7 @@ sequenceDiagram
     actor U as User
     participant W as Web app
     participant P as processor
+    participant Q as Queue
     participant M as matcher
     participant E as Embedding API
     participant DB as PostgreSQL + pgvector
@@ -34,15 +35,25 @@ sequenceDiagram
     E-->>M: profile vector
     M->>DB: save profile + vector
     Note over U,N: For every new tender
-    P->>M: tender.created (tender vector)
+    P->>Q: tender.created (tender_id, version_no)
+    Q->>M: deliver job
     M->>DB: nearest profiles (cosine)
     DB-->>M: top K profiles + similarity
     M->>M: filters + final score
-    M->>N: match.found (score, reason)
+    M->>Q: match.found (score, reason), one job per user
+    Q->>N: deliver job
     N->>U: alert on chosen channel
 ```
 
 *Sequence diagram - onboarding and matching a new tender*
+
+## Why the Matcher Reads From a Queue
+
+The matcher and the notifier are in the same scale plane: their work grows with the number of users, because one tender is compared with every profile and can turn into many alerts. The processor's work grows with the number of tenders. So the processor never calls the matcher directly. It publishes tender.created or tender.amended to the queue and moves on, and the matcher picks the job up when it has capacity.
+
+* The queue is a buffer: if 500 tenders come in at once, or the user count grows, matching jobs wait in queue\_jobs and the processor keeps its own speed.
+* The matcher can be scaled on its own signal (pending tender.created jobs) by running more parallel jobs, splitting one tender into batches of users, or moving to its own process, without touching the processor.
+* Each job is idempotent: the matcher upserts into matches on the unique (user\_id, tender\_id), and the notifier uses its idempotency key, so a retried job never creates a second match or a second alert.
 
 ## Phase 2: Recommendation Algorithm
 
