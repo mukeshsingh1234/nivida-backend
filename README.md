@@ -6,8 +6,10 @@ This is a modular monolith in TypeScript (Node.js 22, Express 5, PostgreSQL 16 +
 
 ## Documents
 
-- [Architecture Document](docs/architecture.md): the whole system
-- [Backend Low Level Design](docs/backend-lld.md): how this repo is built, API contracts, metrics, duplicate detection
+- [High Level Design](docs/architecture.md): root document, the whole system
+- [Backend Low Level Design](docs/backend-lld.md): how this repo is built
+- Modules: [collector](docs/modules/collector.md), [processor](docs/modules/processor.md), [matcher](docs/modules/matcher.md), [notifier](docs/modules/notifier.md), [accounts](docs/modules/accounts.md)
+- [API contracts](docs/api-contracts.md), [metrics and alerts](docs/metrics-and-alerts.md), [duplicate detection](docs/duplicate-detection.md)
 - [Coding Guidelines](docs/coding-guidelines.md)
 - [CLAUDE.md](CLAUDE.md): short guide for Claude Code
 

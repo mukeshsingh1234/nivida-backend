@@ -8,7 +8,7 @@ import {
 } from '../../../../src/shared/utils/errors';
 
 describe('ERROR_CODES', () => {
-  it('has exactly the codes of Appendix A.2 with their HTTP status', () => {
+  it('has exactly the codes of api-contracts.md with their HTTP status', () => {
     const statuses = Object.fromEntries(
       Object.entries(ERROR_CODES).map(([code, { status }]) => [code, status]),
     );
@@ -43,7 +43,7 @@ describe('AppError', () => {
     expect(error.details).toBeUndefined();
   });
 
-  it('accepts a more specific message from Appendix A', () => {
+  it('accepts a more specific message from api-contracts.md', () => {
     const error = new RateLimitedError(3600, 'Too many codes requested. Try again after an hour.');
     expect(error).toMatchObject({
       code: 'RATE_LIMITED',
