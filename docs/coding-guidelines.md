@@ -1,6 +1,6 @@
 # Nivida Backend — Coding Guidelines
 
-These rules keep the code in this repo consistent, whoever writes it. They follow the design in `backend-lld.md` and the conventions we already use in Hills & Quills. If a rule gets in the way, raise it in the PR instead of quietly breaking it.
+These rules keep the code in this repo consistent, whoever writes it. They follow the design in `architecture.md`, `backend-lld.md` and the module documents. If a rule gets in the way, raise it in the PR instead of quietly breaking it.
 
 ## 1. TypeScript
 
@@ -20,7 +20,7 @@ These rules keep the code in this repo consistent, whoever writes it. They follo
 | Constants | UPPER_SNAKE_CASE | `MAX_RETRIES` |
 | DB tables and columns | snake_case, plural table names | `tender_versions.created_at` |
 | Queue topics | `<module>.<event>` in past tense | `tender.collected`, `tender.amended` |
-| Error codes | UPPER_SNAKE_CASE, from Appendix A only | `TENDER_NOT_FOUND` |
+| Error codes | UPPER_SNAKE_CASE, from api-contracts.md only | `TENDER_NOT_FOUND` |
 | Metrics | `nivida_` prefix, base units, `_total` for counters | `nivida_alerts_sent_total` |
 
 ## 3. Layers and where code goes
@@ -39,9 +39,9 @@ These rules keep the code in this repo consistent, whoever writes it. They follo
 ## 4. Errors
 
 - Services return `Result<T, AppError>` (neverthrow). Throw only for bugs, never for expected cases like "not found" or "invalid OTP".
-- Error types live in `src/shared/utils/errors.ts`. Each one has a `code` from Appendix A.2 and maps to one HTTP status.
+- Error types live in `src/shared/utils/errors.ts`. Each one has a `code` from the error code table in `api-contracts.md` and maps to one HTTP status.
 - Routers pass errors to the error middleware. Only the error middleware builds error responses.
-- Error messages are written for the user and come from Appendix A. Internal details go to the log, never to the response.
+- Error messages are written for the user and come from `api-contracts.md`. Internal details go to the log, never to the response.
 
 ```ts
 // matcher.service.ts
@@ -61,7 +61,7 @@ router.post('/feedback', auth, validate(feedbackSchema), async (req, res, next) 
 ## 5. Validation
 
 - Every request body, query and path param is validated with a zod schema in the `validate` middleware. Services trust their input types.
-- Schemas live next to the router, in `<module>.schemas.ts`. The OpenAPI file is generated from them, so a schema change is an API change: update Appendix A in the same PR.
+- Schemas live next to the router, in `<module>.schemas.ts`. The OpenAPI file is generated from them, so a schema change is an API change: update `api-contracts.md` in the same PR.
 - Validate env vars in `config/env.ts` at start-up and fail fast.
 
 ## 6. Database
@@ -83,14 +83,14 @@ router.post('/feedback', auth, validate(feedbackSchema), async (req, res, next) 
 - Use the winston logger from `shared/utils/logger.ts`, never `console.log`.
 - Log in JSON with `request_id` or `correlation_id`. Log levels: `error` needs action, `warn` is unusual but handled, `info` for important business events, `debug` for development.
 - Never log OTPs, tokens, cookies, phone numbers, full emails or document contents.
-- Add metrics only from Appendix B, with the same names and labels.
+- Add metrics only from `metrics-and-alerts.md`, with the same names and labels.
 
 ## 9. Security
 
 - Auth is the JWT in the `nv_session` HttpOnly cookie. Admin routes always use the admin middleware.
 - Webhooks and feedback links are checked with HMAC signatures before anything else.
 - OTPs are stored hashed (bcryptjs). Secrets come only from env vars.
-- Rate limits on auth and feedback routes as in Appendix A.
+- Rate limits on auth and feedback routes as in `api-contracts.md`.
 
 ## 10. Tests
 
@@ -122,7 +122,7 @@ router.post('/feedback', auth, validate(feedbackSchema), async (req, res, next) 
 ## 13. Pull request checklist
 
 - [ ] Follows the layer and module rules
-- [ ] Error codes and messages match Appendix A
+- [ ] Error codes and messages match `api-contracts.md`
 - [ ] New env vars added to `.env.example`
 - [ ] Migration added for any DB change
 - [ ] Tests added or updated, all passing

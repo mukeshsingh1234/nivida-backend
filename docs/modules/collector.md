@@ -1,0 +1,145 @@
+# Collector Module
+
+Part of the [High Level Design](../architecture.md). Code: `src/modules/collector/`. The collector publishes tender.collected; the [processor](processor.md) consumes it.
+
+## Overview
+
+The collector module only fetches data. It does not clean, store or match tenders. Each source is a row of configuration in a source registry, and each source type is a plugin class that implements the CollectorPlugin interface.
+
+```mermaid
+classDiagram
+    class CollectorPlugin {
+        <<interface>>
+        +type: SourceType
+        +fetch(source, since) FetchResult
+        +health(source) HealthStatus
+    }
+    class WebsiteCollector {
+        selectors (CSS)
+        pagination rule
+    }
+    class ApiJsonCollector {
+        endpoint
+        field map
+        auth
+    }
+    class BrowserCollector {
+        headless browser (Playwright)
+        browser profile
+    }
+    class RssCollector {
+        feedUrl (future)
+    }
+    CollectorPlugin <|.. WebsiteCollector
+    CollectorPlugin <|.. ApiJsonCollector
+    CollectorPlugin <|.. BrowserCollector
+    CollectorPlugin <|.. RssCollector
+```
+
+*Collector plugin interface and the plugins that implement it*
+
+| Part | Design |
+| :---- | :---- |
+| Collector interface | fetch(since) returns a list of raw tenders; health() reports ok, down or blocked |
+| Plugins | WebsiteCollector (HTML pages with CSS/XPath selectors and paging), ApiJsonCollector (JSON APIs with a field map); later RssCollector, EmailCollector |
+| Source registry | Table sources: name, type, URL, settings (JSON), schedule, active flag. Adding a portal of a known type needs only a new row |
+| Scheduler | Runs each source on its own schedule (busy portals every 10 minutes, quiet ones hourly) |
+| Bot detection | Every response is classified (ok, rate limited, JavaScript only, blocked, CAPTCHA, layout changed) and the collector works around the protection - see Handling bot detection |
+| Output | Publishes one tender.collected event per raw tender; records every run in collection\_runs |
+
+Example of a source configuration and the event it produces:
+
+```
+source:  { "name": "Uttarakhand eProcurement", "type": "website",
+            "url": "https\://uktenders.gov.in", "schedule": "*/10 * * * *",
+            "settings": { "list_selector": "#activeTenders tr", "pages": 3 } }
+
+```
+```
+event tender.collected:
+          { "source_id": 12, "external_id": "2026_UKPWD_123456_1",
+            "title": "...", "organisation": "...", "closing_at": "2026-12-30T15:00",
+            "detail_url": "...", "document_urls": ["...pdf"], "collected_at": "..." }
+```
+
+## Handling Bot Detection
+
+Many government portals protect themselves from automated traffic with rate limits, JavaScript checks, CAPTCHAs and IP blocks. A collector that assumes every response is a normal page will either save nothing or keep hitting a site that has blocked it. Nivida treats protection as a normal outcome: the collector recognises what kind of protection it hit, works its way past it, and records what happened. The goal is that tenders keep flowing from every portal we need, while we never send more requests than a normal visitor would.
+
+**Step 1 - Classify every response.** After each request a Response Classifier looks at the HTTP status code, the page text and whether the expected tender table is present, and gives the response one status:
+
+| Status | How it is recognised | Action |
+| :---- | :---- | :---- |
+| ok | HTTP 200 and the tender table is found | Parse tenders and publish tender.collected |
+| rate\_limited | HTTP 429, or a "too many requests" page | Wait for the Retry-After time, or back off (30 s, 1, 2, 4 min); lower this site's request rate |
+| js\_required | Page is only a JavaScript loader or a "checking your browser" screen | Switch the source to the BrowserCollector plugin, which opens the page in a headless browser (Playwright) with a normal browser profile |
+| blocked | HTTP 403 or an "access denied" page | Start a new session through the next proxy in the source's pool; if every proxy is blocked, the circuit breaker pauses the source |
+| captcha | A CAPTCHA form appears on the page | Solve it: simple image and text CAPTCHAs (the most common kind on Indian portals) with OCR after cleaning the image; others through a CAPTCHA-solving service. Then repeat the request |
+| layout\_changed | HTTP 200 but the expected table or fields are missing | Alert the admin to update this source's selectors; keep the last good data |
+| error | Timeout, DNS or connection failure | Retry up to 3 times with back-off, then record the failure |
+
+**Step 2 - Look like a normal visitor.** Each source has a browser profile in its config: a current browser user agent, normal browser headers, language en-IN, time zone Asia/Kolkata, and cookies kept for the whole session like a real visit. Requests to one site go one at a time with a random 2-6 second gap, and schedules are spread so a portal does not see a burst on the hour.
+
+**Step 3 - Proxy pool.** A source can have a proxy pool (Indian IPs). The collector keeps one proxy per session and moves to the next one only when it is blocked. The health of each proxy is tracked, and a proxy that keeps failing is dropped from the pool.
+
+**Step 4 - CAPTCHA solving.** The page's CAPTCHA image is cleaned (greyscale, threshold, noise removal) and read with OCR. If the portal rejects the answer, the collector tries again with a fresh CAPTCHA, up to 3 times, and then sends it to the CAPTCHA-solving service. Every solve is recorded with its method and cost.
+
+**Step 5 - Circuit breaker.** If a source still fails with blocked or captcha after the bypass methods (3 runs in a row), the breaker opens and the source is paused. After the pause one test request is made; if it succeeds the source returns to normal, otherwise the pause doubles. This stops us from wasting proxies and solver credit on a portal that is down for everyone.
+
+**Step 6 - Fallback sources.** Because collectors are plugins, a portal can also be covered another way: an official API or RSS feed, the portal's own email subscription, or an aggregator such as CPPP that republishes the same tenders. The fallback is used while the main source is paused.
+
+**Step 7 - Visibility.** Every run is stored in collection\_runs with its status and the bypass method used (none, browser, proxy, captcha\_ocr, captcha\_service), so the admin dashboard shows the health of each source, solver spend per day, and repeated failures raise an admin alert.
+
+**Risk.** Getting past a portal's protection can go against its terms of use and can get our IPs or proxies blocked. Each bypass method has an on/off switch per source in its config, so it can be turned off for one portal at once, and solver and proxy costs are watched in the [metrics](../metrics-and-alerts.md). Each portal is reviewed before its bypass is switched on.
+
+```mermaid
+flowchart TD
+    F["Fetch page<br/>browser-like headers, session cookies,<br/>proxy from the source's pool"] --> C{"Response classifier<br/>status code, page text,<br/>expected table found?"}
+    C -->|ok| OK["Parse tenders<br/>publish tender.collected"]
+    C -->|rate_limited| RL["Wait for Retry-After or back off,<br/>lower this site's rate"]
+    C -->|js_required| JS["Switch to BrowserCollector<br/>(headless browser)"]
+    C -->|blocked| BL["New session through the<br/>next proxy in the pool"]
+    C -->|captcha| CP["Solve: OCR for image CAPTCHAs,<br/>solver service for the rest"]
+    C -->|layout_changed| LC["Alert admin to fix selectors,<br/>keep last good data"]
+    RL --> F
+    JS --> F
+    BL --> F
+    CP --> F
+    BL -.->|"3 failures in a row"| CB["Circuit breaker: pause source,<br/>use a fallback source"]
+    CP -.->|"3 failures in a row"| CB
+    OK --> R["Record result in collection_runs<br/>(status and bypass method)"]
+    LC --> R
+    CB --> R
+```
+
+*Bot detection handling in the collector*
+
+## Change Detection
+
+Pages that have not changed are not processed again. We do not rely on ETag or Last-Modified headers: most government portals do not send them, or send values that change on every request. Instead the collector removes the parts of the listing page that change on every load (timestamps, session IDs, CSRF tokens, visitor counters), takes a SHA-256 hash of each tender row, and compares it with the hash stored for that source. Only new or changed rows are published as tender.collected. Detail pages and documents are compared by their own hashes in the [processor](processor.md#amendment-flow).
+
+## Plugin Interface (code)
+
+```ts
+interface CollectorPlugin {
+  type: SourceType;                         // "website" | "api_json" | "browser" | "rss"
+  fetch(source: Source, since: Date): Promise<FetchResult>;
+  health(source: Source): Promise<HealthStatus>;
+}
+
+interface FetchResult {
+  status: RunStatus;                        // ok, rate_limited, js_required, blocked, captcha, ...
+  tenders: RawTender[];
+  retryAfterMs?: number;
+}
+
+// plugins/registry.ts
+export const plugins = new Map<SourceType, CollectorPlugin>([["website", websiteCollector], ["api_json", apiJsonCollector]]);
+```
+
+websiteCollector reads CSS selectors (cheerio) from source.config\_json; apiJsonCollector reads JSON paths. A new portal of a known type needs only a new row in sources; a new type needs one new plugin registered in registry.ts.
+
+## Related
+
+* Admin endpoints for sources and runs: [API contracts](../api-contracts.md) (Admin)
+* Collector metrics and alerts (runs, last success, blocked, layout changed): [metrics and alerts](../metrics-and-alerts.md)

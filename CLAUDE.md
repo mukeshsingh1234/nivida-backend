@@ -12,14 +12,21 @@ This repo is the **backend only**. The web app is a separate repo, `nivida-front
 
 | Doc | Read it for |
 | --- | --- |
-| `docs/architecture.md` | The whole system: events, data model, scaling, NFRs (high level design) |
-| `docs/backend-lld.md` | How this repo is built: folder structure, layers, interfaces, API, testing, phases |
-| `docs/backend-lld.md` Appendix A | Exact request, response, status codes and error messages of every endpoint |
-| `docs/backend-lld.md` Appendix B | Every Prometheus metric and alert rule |
-| `docs/backend-lld.md` Appendix C | Duplicate detection (discovery, not final) |
+| `docs/architecture.md` | Root document: the whole system at a high level (modules, events, data model, scaling, NFRs) |
+| `docs/backend-lld.md` | How this repo is built: folder structure, layers, queue interface, REST API summary, testing, phases |
+| `docs/modules/collector.md` | Collector: sources, plugins, bot detection and bypass, change detection |
+| `docs/modules/processor.md` | Processor: pipeline, AI reading, protected documents, amendments, tender state machine |
+| `docs/modules/matcher.md` | Matcher: onboarding, embedding matching, scoring, feedback loop |
+| `docs/modules/notifier.md` | Notifier: channel plugins, alert retries, dead letters |
+| `docs/modules/accounts.md` | Accounts: OTP login, session, profile, alert channels |
+| `docs/api-contracts.md` | Exact request, response, status codes and error messages of every endpoint |
+| `docs/metrics-and-alerts.md` | Every Prometheus metric and alert rule |
+| `docs/duplicate-detection.md` | Duplicate detection (discovery, not final) |
 | `docs/coding-guidelines.md` | How to write code in this repo |
 
-Before starting a task, read the sections of `backend-lld.md` that the task touches. Do not invent endpoints, fields, tables or error codes that are not in the docs; if one is needed, say so and propose the doc change first.
+Diagrams in the docs are Mermaid blocks inside the Markdown, so read them as text.
+
+Before starting a task, read `backend-lld.md` and the module document of the module the task touches. Do not invent endpoints, fields, tables or error codes that are not in the docs; if one is needed, say so and propose the doc change first.
 
 ## Stack
 
@@ -29,9 +36,10 @@ Before starting a task, read the sections of `backend-lld.md` that the task touc
 - In-process queue behind a `Queue` interface, persisted in the `queue_jobs` table (`DbQueue`); Redis can replace it later
 - S3-compatible object storage (MinIO locally)
 - jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client
+- Collection: cheerio, Playwright; PDFs: pdfjs-dist, tesseract.js
 - Jest + ts-jest, Supertest, Testcontainers, nock; ESLint; GitHub Actions
 
-Use the same dependencies as Hills & Quills wherever they fit. Ask before adding a new dependency.
+Use only the dependencies listed above. Ask before adding a new one.
 
 ## Architecture in one paragraph
 
@@ -42,13 +50,13 @@ A **modular monolith**: one Node.js process (`src/app.ts`) runs the Express serv
 1. **Layers.** Router: routes only, no logic, no SQL. Middleware: auth, admin check, zod validation, rate limit, signatures. Service: all business logic, returns `Result`, never throws for expected errors. Repository: the only place with SQL.
 2. **Module boundaries.** A module never imports another module's repository or touches its tables. Modules talk through the queue, or through another module's public service exported from its `index.ts`.
 3. **Queue.** Always use the `Queue` interface from `src/shared/queue/queue.ts`, never `DbQueue` directly. A data change and its queue job are written in the same transaction. Every job handler must be idempotent.
-4. **Errors.** Use the error codes and messages from Appendix A. Error body is always `{ "error": { "code", "message", "details?", "request_id" } }`. Unexpected errors return 500 with no internal details.
+4. **Errors.** Use the error codes and messages from `docs/api-contracts.md`. Error body is always `{ "error": { "code", "message", "details?", "request_id" } }`. Unexpected errors return 500 with no internal details.
 5. **Config.** All settings come from env vars validated in `src/config/env.ts`. No secrets in code. Add every new variable to `.env.example`.
 6. **Time.** UTC everywhere in code and DB. Convert to IST only for display fields in responses.
 7. **Migrations.** New change = new numbered SQL file. Never edit a migration that is merged.
 8. **External services** (LLM, embeddings, WhatsApp, email, portals) are never called in tests. Use fakes, nock or recorded responses.
-9. **Metrics.** Only the metrics in Appendix B, with their exact names and labels. Never use user_id, tender_id or email as a label.
-10. **Tender status** changes only through `changeStatus(tender, event)` in the processor (Section 9).
+9. **Metrics.** Only the metrics in `docs/metrics-and-alerts.md`, with their exact names and labels. Never use user_id, tender_id or email as a label.
+10. **Tender status** changes only through `changeStatus(tender, event)` in the processor (`docs/modules/processor.md`, Tender State Machine).
 
 ## Folder map
 
@@ -81,7 +89,7 @@ Before saying a task is done: `npm run lint`, `npm run typecheck` and the releva
 
 ## How to work in this repo
 
-- Work phase by phase as in `backend-lld.md` Section 8. Current phase: **Phase 1 — Foundation**. Update this line when a phase is finished.
+- Work phase by phase as in the Phase-wise Development Plan of `backend-lld.md`. Current phase: **Phase 1 — Foundation**. Update this line when a phase is finished.
 - One task = one branch = one pull request. Keep PRs small enough to review in one sitting.
 - Write or update tests in the same PR as the code.
 - If the design needs to change, stop and say so. The change goes into `docs/` first, then the code.
