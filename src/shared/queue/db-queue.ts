@@ -31,7 +31,7 @@ function describe(error: unknown): string {
 }
 
 /**
- * The in-process queue, persisted in queue_jobs (backend-lld.md Section 4.4).
+ * The in-process queue, persisted in queue_jobs (backend-lld.md, Queue Interface).
  * At-least-once: a job can run twice (for example after a crash), so handlers are idempotent.
  * Only app/server code creates it; everything else uses the Queue interface.
  */

@@ -1,7 +1,7 @@
 import { Counter } from 'prom-client';
 import type { Registry } from 'prom-client';
 
-/** The accounts metrics of backend-lld.md Appendix B.5. */
+/** The accounts metrics of metrics-and-alerts.md (Module metrics). */
 export type AccountsMetrics = {
   otpRequests: Counter<'outcome'>;
   logins: Counter<'outcome'>;

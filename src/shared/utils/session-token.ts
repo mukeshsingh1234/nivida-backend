@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 
 import type { SessionUser, UserRole } from '../../types/session';
 
-/** Session length: the nv_session cookie and its JWT live 7 days (Appendix A.1). */
+/** Session length: the nv_session cookie and its JWT live 7 days (api-contracts.md, Common rules). */
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 const ALGORITHM = 'HS256';

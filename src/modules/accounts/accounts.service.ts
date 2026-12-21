@@ -15,7 +15,7 @@ import type { AccountsRepository } from './accounts.repository';
 import type { UpdateMeInput } from './accounts.schemas';
 import type { User } from './accounts.types';
 
-/** A code is valid for 10 minutes (Appendix A.3, expires_in = 600). */
+/** A code is valid for 10 minutes (api-contracts.md, expires_in = 600). */
 export const OTP_TTL_SECONDS = 600;
 /** 5 wrong codes in a row lock the email for 15 minutes. */
 export const OTP_MAX_FAILURES = 5;

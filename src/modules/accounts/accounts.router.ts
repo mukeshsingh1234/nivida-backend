@@ -14,7 +14,7 @@ const HOUR_MS = 60 * 60_000;
 const OTP_RATE_MESSAGE = 'Too many codes requested. Try again after an hour.';
 const OTP_SENT_MESSAGE = 'If this email can sign in, we have sent a 6-digit code.';
 
-/** nv_session: HttpOnly, Secure, SameSite=Lax, 7 days (Appendix A.1). */
+/** nv_session: HttpOnly, Secure, SameSite=Lax, 7 days (api-contracts.md, Common rules). */
 const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'lax', path: '/' } as const;
 
 const meBody = (user: User) => ({
@@ -35,7 +35,7 @@ export type AccountsRouterDeps = {
   onOtpRateLimited: () => void;
 };
 
-/** /auth and /me (backend-lld.md Appendix A.3). */
+/** /auth and /me (api-contracts.md, Accounts). */
 export function createAccountsRouter({
   service,
   jwtSecret,

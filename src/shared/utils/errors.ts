@@ -1,6 +1,6 @@
 /**
- * Error codes, HTTP statuses and user messages from backend-lld.md Appendix A.2.
- * Do not add a code here without adding it to Appendix A first.
+ * Error codes, HTTP statuses and user messages from the error code table in api-contracts.md.
+ * Do not add a code here without adding it to api-contracts.md first.
  */
 export const ERROR_CODES = {
   VALIDATION_ERROR: { status: 422, message: 'Some fields are not valid.' },
@@ -42,7 +42,7 @@ export type ErrorCode = keyof typeof ERROR_CODES;
 export type FieldError = { field: string; message: string };
 
 export type AppErrorOptions = {
-  /** Replaces the default message, for endpoints in Appendix A that use a more specific one. */
+  /** Replaces the default message, for endpoints in api-contracts.md that use a more specific one. */
   message?: string;
   details?: FieldError[];
   /** Seconds the client should wait; sent as the Retry-After header. */

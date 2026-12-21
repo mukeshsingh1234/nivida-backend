@@ -1,4 +1,4 @@
-/** A job is dead after this many failed attempts (backend-lld.md Section 4.4). */
+/** A job is dead after this many failed attempts (backend-lld.md, Queue Interface). */
 export const MAX_ATTEMPTS = 5;
 
 /** Wait before attempt 2, 3, 4 and 5: 30 s, 2 min, 10 min, 1 h. */

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Messages are the ones in backend-lld.md Appendix A.3. Changing a schema changes the API.
+// Messages are the ones in api-contracts.md (Accounts). Changing a schema changes the API.
 
 const EMAIL_MESSAGE = 'Enter a valid email address.';
 const CODE_MESSAGE = 'The code must be 6 digits.';

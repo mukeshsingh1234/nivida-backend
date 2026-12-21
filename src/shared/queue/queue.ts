@@ -3,7 +3,7 @@ import type { Result } from '../utils/result';
 
 /**
  * Every queue topic. Names are <module>.<event> in past tense (coding guidelines Section 2);
- * the list is the event table in architecture.md Section 11.1. Add a topic there first.
+ * the list is the Event Model table in architecture.md. Add a topic there first.
  */
 export const TOPICS = [
   'tender.collected',
