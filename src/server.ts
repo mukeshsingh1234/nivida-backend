@@ -1,5 +1,5 @@
 // Entry point: one process runs the API server and the metrics server.
-// It also runs the queue dispatcher; the scheduler (Phase 2) will start here too.
+// It also runs the queue dispatcher and the collector scheduler.
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 
@@ -49,7 +49,13 @@ async function main(): Promise<void> {
     jwtSecret: env.JWT_SECRET,
     registry: metrics.registry,
   });
-  const collector = createCollectorModule(db, { jwtSecret: env.JWT_SECRET });
+  const collector = createCollectorModule(db, {
+    jwtSecret: env.JWT_SECRET,
+    queue,
+    registry: metrics.registry,
+    // The website and api_json plugins come in the next Phase 2 pull requests.
+    plugins: [],
+  });
 
   const apiHttp = createServer(
     createApp({
@@ -64,11 +70,14 @@ async function main(): Promise<void> {
   await listen(apiHttp, env.PORT);
   await listen(metricsHttp, env.METRICS_PORT);
   await queue.start();
+  await collector.service.initMetrics();
+  collector.scheduler.start();
   logger.info('server started', { port: env.PORT, metrics_port: env.METRICS_PORT });
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info('shutting down', { signal });
     await Promise.all([close(apiHttp), close(metricsHttp)]);
+    await collector.scheduler.stop();
     await queue.stop();
     await db.end();
     process.exit(0);

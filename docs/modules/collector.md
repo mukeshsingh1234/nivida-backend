@@ -157,7 +157,24 @@ Pages that have not changed are not processed again. We do not rely on ETag or L
 
 ## Tables and Build Status
 
-sources and collection\_runs belong to this module (migration 005-collector-sources.sql); see the data model in [architecture.md](../architecture.md). Built so far: the tables and the admin source APIs (GET, POST, PATCH /admin/sources and GET /admin/sources/{id}/runs). Not built yet: the scheduler, the plugins, the classifier, change detection and the collector metrics.
+sources and collection\_runs belong to this module (migration 005-collector-sources.sql); see the data model in [architecture.md](../architecture.md).
+
+Built so far:
+
+* The admin source APIs (GET, POST, PATCH /admin/sources and GET /admin/sources/{id}/runs).
+* The scheduler and run lifecycle described in Collection Runs and Retries. server.ts starts the scheduler after the queue and stops it before the queue. Each tick: frees runs older than 30 minutes, skips due sources that are still running (moves next\_run\_at, counts nivida\_collector\_runs\_skipped\_total), then claims due sources with FOR UPDATE SKIP LOCKED and starts their runs in the background. A run retries once after 2 minutes only for the classifier result error (timeout, connection error, HTTP 5xx, or a plugin that throws). The run row, the source update and one tender.collected job per tender are written in one transaction. On shutdown a waiting retry is cut short and the run is recorded with what it has.
+* The plugin interface and registry (below), and the collector metrics runs, run duration, tenders found, last success, runs skipped and source paused.
+
+Rules the code adds to the design:
+
+* A source whose type has no registered plugin is released without a run and without a failure: a deploy gap is not the portal's fault.
+* Turning a source on again (PATCH status active) sets consecutive\_failures back to 0, so the circuit breaker starts again.
+* If an admin pauses a source while it runs, the run is still recorded and the source stays paused.
+* tender.collected.closing\_at is the text the portal shows; the processor parses it.
+* Until change detection is built, new\_count equals found\_count and every row found is published.
+* When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. No alert rule watches that gauge yet (open point for metrics-and-alerts.md).
+
+Not built yet: the website and api\_json plugins, the response classifier, bot-detection bypasses, change detection, the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
 
 ## Plugin Interface (code)
 
