@@ -49,7 +49,12 @@ afterEach(() => {
   nock.cleanAll();
   pauses.length = 0;
 });
-afterAll(() => nock.enableNetConnect());
+// nock patches Node's http and net modules for the whole Jest worker. Undo it, or later test
+// files in the same worker (npm run test:coverage) lose their database connections (EPIPE).
+afterAll(() => {
+  nock.enableNetConnect();
+  nock.restore();
+});
 
 describe('website plugin', () => {
   it('reads rows from every page, follows next links, keeps cookies and skips duplicates', async () => {
