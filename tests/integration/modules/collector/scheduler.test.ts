@@ -6,7 +6,7 @@ import { createDb } from '../../../../src/database/db';
 import type { Db } from '../../../../src/database/db';
 import { runMigrations } from '../../../../src/database/migrator';
 import { createCollectorModule } from '../../../../src/modules/collector';
-import type { CollectorPlugin, FetchResult } from '../../../../src/modules/collector';
+import type { CollectorPlugin, FetchResult, RawTender } from '../../../../src/modules/collector';
 import { createMetrics } from '../../../../src/shared/metrics/metrics';
 import { DbQueue } from '../../../../src/shared/queue/db-queue';
 import { startPostgres } from '../../../helpers/postgres';
@@ -31,7 +31,9 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.query('TRUNCATE sources, collection_runs, queue_jobs RESTART IDENTITY');
+  await db.query(
+    'TRUNCATE sources, collection_runs, source_row_hashes, queue_jobs RESTART IDENTITY',
+  );
 });
 
 /** A website plugin that answers the same result every time and counts its calls. */
@@ -85,7 +87,7 @@ async function sourceRow(id: number) {
   return rows[0];
 }
 
-const tenders = [
+const tenders: RawTender[] = [
   {
     externalId: '2026_UKPWD_1',
     title: 'Road work',
@@ -128,6 +130,46 @@ describe('collector scheduler on PostgreSQL', () => {
       running_since: null,
       consecutive_failures: 0,
     });
+  });
+
+  it('a second run with the same rows publishes nothing; a changed row is published again', async () => {
+    const id = await addDueSource();
+    const run = async (rows: typeof tenders) => {
+      await db.query('UPDATE sources SET next_run_at = $2 WHERE id = $1', [
+        id,
+        new Date(NOW.getTime() - 1000),
+      ]);
+      const collector = makeCollector([plugin({ status: 'ok', tenders: rows })]);
+      await collector.service.tick();
+      await collector.service.idle();
+    };
+    const jobCount = async () =>
+      Number(
+        (
+          await db.query<{ n: string }>(
+            "SELECT count(*) AS n FROM queue_jobs WHERE topic = 'tender.collected'",
+          )
+        ).rows[0]?.n,
+      );
+
+    await run(tenders);
+    const afterFirst = await jobCount();
+    await run(tenders);
+    expect(await jobCount()).toBe(afterFirst);
+
+    await run([{ ...tenders[0]!, closingAt: '06-Jan-2027 03:00 PM' }]);
+    expect(await jobCount()).toBeGreaterThan(afterFirst);
+
+    const counts = await db.query<{ found_count: number; new_count: number }>(
+      'SELECT found_count, new_count FROM collection_runs ORDER BY id',
+    );
+    expect(counts.rows).toEqual([
+      { found_count: 1, new_count: 1 },
+      { found_count: 1, new_count: 0 },
+      { found_count: 1, new_count: 1 },
+    ]);
+    const hashes = await db.query('SELECT external_id FROM source_row_hashes');
+    expect(hashes.rows).toEqual([{ external_id: '2026_UKPWD_1' }]);
   });
 
   it('two schedulers ticking at once start only one run of a source', async () => {

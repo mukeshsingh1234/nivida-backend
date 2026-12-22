@@ -65,6 +65,20 @@ class FakeRepo {
     return Promise.resolve({ ...source });
   }
   finished: NewRun[] = [];
+  rowHashes = new Map<string, string>();
+
+  findRowHashes(_tx: DbClient, sourceId: number, externalIds: string[]) {
+    const found = new Map<string, string>();
+    for (const id of externalIds) {
+      const hash = this.rowHashes.get(`${sourceId}:${id}`);
+      if (hash) found.set(id, hash);
+    }
+    return Promise.resolve(found);
+  }
+  saveRowHashes(_tx: DbClient, sourceId: number, hashes: { externalId: string; hash: string }[]) {
+    for (const h of hashes) this.rowHashes.set(`${sourceId}:${h.externalId}`, h.hash);
+    return Promise.resolve();
+  }
   released: { id: number; nextRunAt: Date }[] = [];
   running = new Set<number>();
   failures = new Map<number, number>();
@@ -335,6 +349,29 @@ describe('CollectorService.tick and runs', () => {
       'source="uktenders",status="ok"} 1',
     );
     expect(await metric('nivida_collector_tenders_found_total')).toContain('} 2');
+  });
+
+  it('publishes only new or changed rows on the next run (change detection)', async () => {
+    const changedTwo = { ...tender(2), closingAt: '06-Jan-2027 03:00 PM' };
+    const plugin = new ScriptedPlugin([
+      { status: 'ok', tenders: [tender(1), tender(2)] },
+      { status: 'ok', tenders: [tender(1), changedTwo, tender(3)] },
+    ]);
+    const { service, repo, queue } = setup([plugin]);
+    await dueSource(service, repo);
+    await service.tick();
+    await service.idle();
+
+    queue.published = [];
+    repo.sources[0]!.nextRunAt = new Date(NOW.getTime() - 1000);
+    await service.tick();
+    await service.idle();
+
+    expect(queue.published.map((j) => j.payload.external_id)).toEqual([
+      '2026_UKPWD_2',
+      '2026_UKPWD_3',
+    ]);
+    expect(repo.finished[1]).toMatchObject({ found: 3, new: 2 });
   });
 
   it('does not run a source that is not due', async () => {

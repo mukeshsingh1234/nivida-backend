@@ -9,6 +9,7 @@ import { logger } from '../../shared/utils/logger';
 import { err, ok } from '../../shared/utils/result';
 import type { Result } from '../../shared/utils/result';
 import { toIsoUtc } from '../../shared/utils/time';
+import { rowHash } from './change-detection';
 import type { CollectorMetrics } from './collector.metrics';
 import type { CollectorRepository } from './collector.repository';
 import { nextRunAt } from './collector.schedule';
@@ -252,10 +253,25 @@ export class CollectorService {
     const correlationId = randomUUID();
     const collectedAt = toIsoUtc(finishedAt);
 
+    let newCount = 0;
     const finished = await withTransaction<
       { active: boolean; consecutiveFailures: number } | undefined,
       never
     >(this.deps.db, async (tx) => {
+      // Change detection: only rows that are new or changed since the last run are published.
+      const hashes = tenders.map((tender) => ({
+        externalId: tender.externalId,
+        hash: rowHash(tender),
+      }));
+      const stored = await this.deps.repo.findRowHashes(
+        tx,
+        source.id,
+        hashes.map((h) => h.externalId),
+      );
+      const changed = tenders.filter(
+        (_t, i) => stored.get(hashes[i]!.externalId) !== hashes[i]!.hash,
+      );
+      newCount = changed.length;
       const after = await this.deps.repo.finishRun(
         tx,
         {
@@ -266,15 +282,14 @@ export class CollectorService {
           detail: result.status,
           retried,
           found: tenders.length,
-          // Change detection is not built yet, so every row found counts as new.
-          new: tenders.length,
+          new: changed.length,
           httpStatus: result.httpStatus ?? null,
           error: result.error ? result.error.slice(0, MAX_ERROR_LENGTH) : null,
         },
         nextRunAt(source.schedule, finishedAt),
         MAX_CONSECUTIVE_FAILURES,
       );
-      for (const tender of tenders) {
+      for (const tender of changed) {
         await this.deps.queue.publish(
           'tender.collected',
           {
@@ -291,6 +306,7 @@ export class CollectorService {
           tx,
         );
       }
+      await this.deps.repo.saveRowHashes(tx, source.id, hashes, finishedAt);
       return ok(after);
     });
 
@@ -309,6 +325,7 @@ export class CollectorService {
       detail: result.status,
       retried,
       found: tenders.length,
+      new: newCount,
     });
     if (after && !after.active && status !== 'ok') {
       m.sourcePaused.set(labels, 1);
