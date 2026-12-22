@@ -6,9 +6,21 @@ import { createRateLimit } from '../../shared/middleware/rate-limit';
 import { validate } from '../../shared/middleware/validate-request';
 import { SESSION_TTL_SECONDS } from '../../shared/utils/session-token';
 import { toIsoUtc } from '../../shared/utils/time';
-import { otpRequestSchema, otpVerifySchema, updateMeSchema } from './accounts.schemas';
-import type { OtpRequestInput, OtpVerifyInput, UpdateMeInput } from './accounts.schemas';
-import type { AccountsService, User } from './accounts.service';
+import {
+  channelIdParamsSchema,
+  otpRequestSchema,
+  otpVerifySchema,
+  updateChannelSchema,
+  updateMeSchema,
+} from './accounts.schemas';
+import type {
+  ChannelIdParams,
+  OtpRequestInput,
+  OtpVerifyInput,
+  UpdateChannelInput,
+  UpdateMeInput,
+} from './accounts.schemas';
+import type { AccountsService, AlertChannel, User } from './accounts.service';
 
 const HOUR_MS = 60 * 60_000;
 const OTP_RATE_MESSAGE = 'Too many codes requested. Try again after an hour.';
@@ -26,6 +38,30 @@ const meBody = (user: User) => ({
   created_at: toIsoUtc(user.createdAt),
 });
 
+const unsubscribeFields = (channel: AlertChannel) => ({
+  unsubscribed_at: channel.unsubscribedAt ? toIsoUtc(channel.unsubscribedAt) : null,
+  unsubscribed_via: channel.unsubscribedVia,
+});
+
+/** One item of GET /me/channels. */
+const channelBody = (channel: AlertChannel) => ({
+  id: channel.id,
+  type: channel.type,
+  address: channel.address,
+  verified: channel.verified,
+  enabled: channel.enabled,
+  ...unsubscribeFields(channel),
+});
+
+/** PATCH /me/channels/{id} response; it has no address (api-contracts.md, Alert channels). */
+const channelStateBody = (channel: AlertChannel) => ({
+  id: channel.id,
+  type: channel.type,
+  verified: channel.verified,
+  enabled: channel.enabled,
+  ...unsubscribeFields(channel),
+});
+
 /** The signed-in user; requireAuth has run before every handler that calls this. */
 const userId = (res: Response): number => res.locals.user?.id ?? 0;
 
@@ -35,7 +71,7 @@ export type AccountsRouterDeps = {
   onOtpRateLimited: () => void;
 };
 
-/** /auth and /me (api-contracts.md, Accounts). */
+/** /auth, /me and /me/channels (api-contracts.md, Accounts). */
 export function createAccountsRouter({
   service,
   jwtSecret,
@@ -97,6 +133,23 @@ export function createAccountsRouter({
     const result = await service.updateMe(userId(res), req.body as UpdateMeInput);
     result.match((user) => res.json(meBody(user)), next);
   });
+
+  router.get('/me/channels', auth, async (_req, res, next) => {
+    const result = await service.listChannels(userId(res));
+    result.match((channels) => res.json({ items: channels.map(channelBody) }), next);
+  });
+
+  router.patch(
+    '/me/channels/:id',
+    auth,
+    validate({ params: channelIdParamsSchema, body: updateChannelSchema }),
+    async (req, res, next) => {
+      const { id } = req.params as unknown as ChannelIdParams;
+      const { enabled } = req.body as UpdateChannelInput;
+      const result = await service.setChannelEnabled(userId(res), id, enabled);
+      result.match((channel) => res.json(channelStateBody(channel)), next);
+    },
+  );
 
   return router;
 }

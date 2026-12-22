@@ -36,7 +36,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.query('TRUNCATE users, otp_codes RESTART IDENTITY');
+  await db.query('TRUNCATE users, otp_codes, alert_channels RESTART IDENTITY');
 });
 
 /** A fresh app (and fresh rate-limit counters) on the real database. */
@@ -330,5 +330,202 @@ describe('/me and /auth/logout need a session', () => {
     expect(res.body.error.details).toEqual([
       { field: 'phone', message: 'Enter a 10-digit mobile number.' },
     ]);
+  });
+});
+
+describe('alert channels', () => {
+  /** Inserts a channel by SQL; POST /me/channels is not built yet. */
+  async function addChannel(
+    userId: number,
+    fields: { type?: string; address?: string; verified?: boolean; enabled?: boolean } = {},
+  ): Promise<number> {
+    const { rows } = await db.query<{ id: string }>(
+      `INSERT INTO alert_channels (user_id, type, address, verified, enabled)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [
+        userId,
+        fields.type ?? 'email',
+        fields.address ?? EMAIL,
+        fields.verified ?? true,
+        fields.enabled ?? fields.verified ?? true,
+      ],
+    );
+    return Number(rows[0]?.id);
+  }
+
+  it('GET /me/channels returns unsubscribed_at and unsubscribed_via (null while on)', async () => {
+    const app = makeApp();
+    const { cookie, res: login } = await signIn(app);
+    const userId = login.body.user.id as number;
+    const id = await addChannel(userId);
+    await addChannel(userId, { type: 'whatsapp', address: '+919876543210', verified: false });
+
+    const res = await request(app).get(api('/me/channels')).set('Cookie', cookie).expect(200);
+    expect(res.body).toEqual({
+      items: [
+        {
+          id,
+          type: 'email',
+          address: EMAIL,
+          verified: true,
+          enabled: true,
+          unsubscribed_at: null,
+          unsubscribed_via: null,
+        },
+        {
+          id: id + 1,
+          type: 'whatsapp',
+          address: '+919876543210',
+          verified: false,
+          enabled: false,
+          unsubscribed_at: null,
+          unsubscribed_via: null,
+        },
+      ],
+    });
+  });
+
+  it('PATCH turns a channel off and on again', async () => {
+    const app = makeApp();
+    const { cookie, res: login } = await signIn(app);
+    const id = await addChannel(login.body.user.id as number, {
+      type: 'whatsapp',
+      address: '+919876543210',
+    });
+
+    const off = await request(app)
+      .patch(api(`/me/channels/${id}`))
+      .set('Cookie', cookie)
+      .send({ enabled: false })
+      .expect(200);
+    expect(off.body).toEqual({
+      id,
+      type: 'whatsapp',
+      verified: true,
+      enabled: false,
+      unsubscribed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/),
+      unsubscribed_via: 'settings',
+    });
+
+    const list = await request(app).get(api('/me/channels')).set('Cookie', cookie).expect(200);
+    expect(list.body.items[0]).toMatchObject({
+      enabled: false,
+      unsubscribed_at: off.body.unsubscribed_at,
+      unsubscribed_via: 'settings',
+    });
+
+    const on = await request(app)
+      .patch(api(`/me/channels/${id}`))
+      .set('Cookie', cookie)
+      .send({ enabled: true })
+      .expect(200);
+    expect(on.body).toMatchObject({ enabled: true, unsubscribed_at: null, unsubscribed_via: null });
+  });
+
+  it('turning off twice keeps the first unsubscribe time', async () => {
+    const app = makeApp();
+    const { cookie, res: login } = await signIn(app);
+    const id = await addChannel(login.body.user.id as number);
+    const patch = () =>
+      request(app)
+        .patch(api(`/me/channels/${id}`))
+        .set('Cookie', cookie)
+        .send({ enabled: false })
+        .expect(200);
+    const first = await patch();
+    await db.query("UPDATE alert_channels SET unsubscribed_at = '2026-12-01T00:00:00Z'");
+    const second = await patch();
+    expect(first.body.unsubscribed_via).toBe('settings');
+    expect(second.body.unsubscribed_at).toBe('2026-12-01T00:00:00Z');
+  });
+
+  it("answers 404 NOT_FOUND for another user's channel and leaves it on", async () => {
+    const app = makeApp();
+    const owner = await signIn(app, 'a@example.com');
+    const id = await addChannel(owner.res.body.user.id as number);
+    const other = await signIn(app, 'b@example.com');
+    const res = await request(app)
+      .patch(api(`/me/channels/${id}`))
+      .set('Cookie', other.cookie)
+      .send({ enabled: false });
+    expect(res.status).toBe(404);
+    expect(res.body.error).toMatchObject({
+      code: 'NOT_FOUND',
+      message: "We couldn't find what you were looking for.",
+    });
+    const { rows } = await db.query<{ enabled: boolean }>('SELECT enabled FROM alert_channels');
+    expect(rows[0]?.enabled).toBe(true);
+  });
+
+  it('answers 404 for an unknown channel id', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    const res = await request(app)
+      .patch(api('/me/channels/999'))
+      .set('Cookie', cookie)
+      .send({ enabled: false });
+    expect(res.status).toBe(404);
+  });
+
+  it('answers 422 when an unverified channel is turned on', async () => {
+    const app = makeApp();
+    const { cookie, res: login } = await signIn(app);
+    const id = await addChannel(login.body.user.id as number, { verified: false });
+    const res = await request(app)
+      .patch(api(`/me/channels/${id}`))
+      .set('Cookie', cookie)
+      .send({ enabled: true });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([
+      { field: 'enabled', message: 'Verify this channel before turning alerts on.' },
+    ]);
+  });
+
+  it('answers 422 for a bad body or id', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    const res = await request(app)
+      .patch(api('/me/channels/abc'))
+      .set('Cookie', cookie)
+      .send({ enabled: 'no' });
+    expect(res.status).toBe(422);
+    const details = res.body.error.details as { field: string }[];
+    expect(details.map((d) => d.field)).toEqual(['id', 'enabled']);
+  });
+
+  it.each([
+    ['GET', '/me/channels'],
+    ['PATCH', '/me/channels/1'],
+  ])('%s %s answers 401 without the cookie', async (method, path) => {
+    const app = makeApp();
+    const res = await request(app)[method.toLowerCase() as 'get' | 'patch'](api(path));
+    expect(res.status).toBe(401);
+  });
+
+  it('accountsService.unsubscribeChannel works without a session and is idempotent', async () => {
+    const app = makeApp();
+    const { res: login } = await signIn(app);
+    const id = await addChannel(login.body.user.id as number);
+    const accounts = createAccountsModule(db, {
+      mailer,
+      jwtSecret: SECRET,
+      registry: createMetrics({ version: 't', commit: 't' }).registry,
+    });
+    const first = await accounts.service.unsubscribeChannel(id, 'list_header');
+    const second = await accounts.service.unsubscribeChannel(id, 'link');
+    expect(first._unsafeUnwrap()).toMatchObject({ enabled: false, unsubscribedVia: 'list_header' });
+    expect(second._unsafeUnwrap().unsubscribedAt).toEqual(first._unsafeUnwrap().unsubscribedAt);
+    expect(second._unsafeUnwrap().unsubscribedVia).toBe('list_header');
+
+    const unknown = await accounts.service.unsubscribeChannel(id + 100, 'link');
+    expect(unknown._unsafeUnwrapErr().code).toBe('UNSUBSCRIBE_LINK_INVALID');
+  });
+
+  it('the database refuses an enabled channel that is not verified', async () => {
+    const app = makeApp();
+    const { res: login } = await signIn(app);
+    await expect(
+      addChannel(login.body.user.id as number, { verified: false, enabled: true }),
+    ).rejects.toThrow(/check constraint/);
   });
 });

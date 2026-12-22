@@ -16,3 +16,21 @@ export type OtpRecord = {
   failedAttempts: number;
   lockedUntil: Date | null;
 };
+
+export type ChannelType = 'email' | 'whatsapp';
+
+/** How a channel was turned off (alert_channels.unsubscribed_via, notifier.md Unsubscribe). */
+export type UnsubscribeVia =
+  'link' | 'list_header' | 'whatsapp_stop' | 'spam_complaint' | 'settings';
+
+export type AlertChannel = {
+  id: number;
+  userId: number;
+  type: ChannelType;
+  address: string;
+  verified: boolean;
+  enabled: boolean;
+  /** Null while the channel is on. */
+  unsubscribedAt: Date | null;
+  unsubscribedVia: UnsubscribeVia | null;
+};

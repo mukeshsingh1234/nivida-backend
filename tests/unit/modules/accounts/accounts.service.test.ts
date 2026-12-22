@@ -4,7 +4,12 @@ import type { Db, DbClient } from '../../../../src/database/db';
 import { createAccountsMetrics } from '../../../../src/modules/accounts/accounts.metrics';
 import type { AccountsRepository } from '../../../../src/modules/accounts/accounts.repository';
 import { AccountsService } from '../../../../src/modules/accounts/accounts.service';
-import type { OtpRecord, User } from '../../../../src/modules/accounts/accounts.types';
+import type {
+  AlertChannel,
+  OtpRecord,
+  UnsubscribeVia,
+  User,
+} from '../../../../src/modules/accounts/accounts.types';
 import { verifySessionToken } from '../../../../src/shared/utils/session-token';
 import { FakeMailer } from '../../../helpers/fake-mailer';
 import { silenceLogger } from '../../../helpers/silence-logger';
@@ -14,10 +19,32 @@ silenceLogger();
 const SECRET = 'unit-test-secret-that-is-at-least-32-chars';
 const EMAIL = 'owner@sharmabuilders.in';
 
-/** In-memory users and otp_codes with the same rules as the SQL. */
+/** In-memory users, otp_codes and alert_channels with the same rules as the SQL. */
 class FakeRepo {
   otps = new Map<string, OtpRecord>();
   users: User[] = [];
+  channels: AlertChannel[] = [];
+
+  listChannels(userId: number) {
+    return Promise.resolve(this.channels.filter((c) => c.userId === userId));
+  }
+  findUserChannel(userId: number, channelId: number) {
+    return Promise.resolve(this.channels.find((c) => c.id === channelId && c.userId === userId));
+  }
+  unsubscribeChannel(channelId: number, via: UnsubscribeVia, at: Date) {
+    const channel = this.channels.find((c) => c.id === channelId);
+    if (!channel) return Promise.resolve(undefined);
+    channel.enabled = false;
+    channel.unsubscribedAt ??= at;
+    channel.unsubscribedVia ??= via;
+    return Promise.resolve({ ...channel });
+  }
+  enableChannel(channelId: number) {
+    const channel = this.channels.find((c) => c.id === channelId && c.verified);
+    if (!channel) return Promise.resolve(undefined);
+    Object.assign(channel, { enabled: true, unsubscribedAt: null, unsubscribedVia: null });
+    return Promise.resolve({ ...channel });
+  }
 
   findOtp(email: string) {
     return Promise.resolve(this.otps.get(email));
@@ -281,5 +308,99 @@ describe('AccountsService /me', () => {
     repo.users.push({ ...repo.users[0]!, id: 2, email: 'b@example.com', phone: '+919876543210' });
     const error = (await service.updateMe(1, { phone: '+919876543210' }))._unsafeUnwrapErr();
     expect(error).toMatchObject({ code: 'PHONE_TAKEN', status: 409 });
+  });
+});
+
+describe('alert channels', () => {
+  const channel = (fields: Partial<AlertChannel> = {}): AlertChannel => ({
+    id: 32,
+    userId: 1,
+    type: 'whatsapp',
+    address: '+919876543210',
+    verified: true,
+    enabled: true,
+    unsubscribedAt: null,
+    unsubscribedVia: null,
+    ...fields,
+  });
+
+  it("lists only the user's own channels", async () => {
+    const { service, repo } = setup();
+    repo.channels.push(channel(), channel({ id: 33, userId: 2 }));
+    const result = await service.listChannels(1);
+    expect(result._unsafeUnwrap().map((c) => c.id)).toEqual([32]);
+  });
+
+  it('turning a channel off records unsubscribed_at and via = settings', async () => {
+    const { service, repo } = setup();
+    repo.channels.push(channel());
+    const result = await service.setChannelEnabled(1, 32, false);
+    expect(result._unsafeUnwrap()).toMatchObject({
+      enabled: false,
+      unsubscribedAt: new Date('2026-12-20T09:00:00Z'),
+      unsubscribedVia: 'settings',
+    });
+  });
+
+  it('turning a channel on again clears the unsubscribe state', async () => {
+    const { service, repo } = setup();
+    repo.channels.push(
+      channel({
+        enabled: false,
+        unsubscribedAt: new Date('2026-12-19T10:00:00Z'),
+        unsubscribedVia: 'link',
+      }),
+    );
+    const result = await service.setChannelEnabled(1, 32, true);
+    expect(result._unsafeUnwrap()).toMatchObject({
+      enabled: true,
+      unsubscribedAt: null,
+      unsubscribedVia: null,
+    });
+  });
+
+  it('refuses to turn on a channel that is not verified', async () => {
+    const { service, repo } = setup();
+    repo.channels.push(channel({ verified: false, enabled: false }));
+    const error = (await service.setChannelEnabled(1, 32, true))._unsafeUnwrapErr();
+    expect(error.code).toBe('VALIDATION_ERROR');
+    expect(error.details).toEqual([
+      { field: 'enabled', message: 'Verify this channel before turning alerts on.' },
+    ]);
+    expect(repo.channels[0]?.enabled).toBe(false);
+  });
+
+  it.each([true, false])(
+    "answers NOT_FOUND for another user's channel (enabled = %s)",
+    async (enabled) => {
+      const { service, repo } = setup();
+      repo.channels.push(channel({ userId: 2 }));
+      const error = (await service.setChannelEnabled(1, 32, enabled))._unsafeUnwrapErr();
+      expect(error.code).toBe('NOT_FOUND');
+      expect(repo.channels[0]?.enabled).toBe(true);
+    },
+  );
+
+  it('unsubscribeChannel is idempotent and keeps the first time and via', async () => {
+    const { service, repo, advance } = setup();
+    repo.channels.push(channel({ type: 'email', address: EMAIL }));
+    await service.unsubscribeChannel(32, 'list_header');
+    advance(MINUTE);
+    const second = await service.unsubscribeChannel(32, 'spam_complaint');
+    expect(second._unsafeUnwrap()).toMatchObject({
+      enabled: false,
+      unsubscribedAt: new Date('2026-12-20T09:00:00Z'),
+      unsubscribedVia: 'list_header',
+    });
+  });
+
+  it('unsubscribeChannel answers UNSUBSCRIBE_LINK_INVALID for an unknown channel', async () => {
+    const { service } = setup();
+    const error = (await service.unsubscribeChannel(999, 'link'))._unsafeUnwrapErr();
+    expect(error).toMatchObject({
+      code: 'UNSUBSCRIBE_LINK_INVALID',
+      status: 400,
+      message: 'This unsubscribe link is not valid. You can turn off alerts in Settings.',
+    });
   });
 });
