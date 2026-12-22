@@ -44,4 +44,4 @@ To run the app itself in Docker as well: `docker compose --profile app up -d --b
 
 ## Status
 
-Phase 1 — Foundation: project setup, queue and accounts (OTP login, /me) built (tasks 1 to 3); waiting for the phase review.
+Phase 1 — Foundation: done and approved (project setup, queue, accounts). Now: Phase 2 — Collection.
