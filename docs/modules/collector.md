@@ -158,7 +158,15 @@ flowchart TD
 
 ## Change Detection
 
-Pages that have not changed are not processed again. We do not rely on ETag or Last-Modified headers: most government portals do not send them, or send values that change on every request. Instead the collector removes the parts of the listing page that change on every load (timestamps, session IDs, CSRF tokens, visitor counters), takes a SHA-256 hash of each tender row, and compares it with the hash stored for that source. Only new or changed rows are published as tender.collected. Detail pages and documents are compared by their own hashes in the [processor](processor.md#amendment-flow).
+Pages that have not changed are not processed again. We do not rely on ETag or Last-Modified headers: most government portals do not send them, or send values that change on every request. Instead the collector removes the parts of each tender row that change on every load, takes a SHA-256 hash of the cleaned row, and compares it with the hash stored for that source. Only new or changed rows are published as tender.collected. Detail pages and documents are compared by their own hashes in the [processor](processor.md#amendment-flow).
+
+How it is built (`change-detection.ts`, table source\_row\_hashes, migration 006-collector-row-hashes.sql):
+
+* The hash covers the row as the plugin read it: external id, title, organisation, closing date, detail URL and document URLs. Text has its spaces collapsed. URLs lose session ids (;jsessionid=, session, sid, PHPSESSID and similar), CSRF and token parameters, cache busters (_, t, ts, timestamp, nocache, rand) and the #fragment, and their parameters are sorted. Document URLs are sorted, so their order on the page does not matter.
+* source\_row\_hashes keeps one row per (source\_id, external\_id) with the latest hash, first\_seen\_at and last\_seen\_at.
+* In the same transaction as the run row, the run reads the stored hashes of the rows it found, publishes tender.collected only for rows with no hash or a different hash, and saves the hash of every row it found. collection\_runs.found\_count is every row seen; new\_count is the rows published.
+* Runs that are not ok change no hashes, so the next good run still sees every change.
+* Not built yet: purging rows of tenders the portal no longer lists (last\_seen\_at has an index for it).
 
 ## Website Plugin Settings
 
@@ -182,13 +190,14 @@ One run uses one browser-like session: browser user agent and headers, en-IN, co
 
 ## Tables and Build Status
 
-sources and collection\_runs belong to this module (migration 005-collector-sources.sql); see the data model in [architecture.md](../architecture.md).
+sources and collection\_runs (migration 005-collector-sources.sql) and source\_row\_hashes (migration 006-collector-row-hashes.sql) belong to this module; see the data model in [architecture.md](../architecture.md).
 
 Built so far:
 
 * The admin source APIs (GET, POST, PATCH /admin/sources and GET /admin/sources/{id}/runs).
 * The scheduler and run lifecycle described in Collection Runs and Retries. server.ts starts the scheduler after the queue and stops it before the queue. Each tick: frees runs older than 30 minutes, skips due sources that are still running (moves next\_run\_at, counts nivida\_collector\_runs\_skipped\_total), then claims due sources with FOR UPDATE SKIP LOCKED and starts their runs in the background. A run retries once after 2 minutes only for the classifier result error (timeout, connection error, HTTP 5xx, or a plugin that throws). The run row, the source update and one tender.collected job per tender are written in one transaction. On shutdown a waiting retry is cut short and the run is recorded with what it has.
 * The plugin interface and registry (below), and the collector metrics runs, run duration, tenders found, last success, runs skipped and source paused.
+* Change detection (see Change Detection above).
 * The website plugin and the response classifier (Website Plugin Settings above), registered in server.ts. Tested on synthetic pages in tests/fixtures/collector/synthetic; tests on real saved portal pages (the Phase 2 exit criteria) are still to come. On 22 December 2026 the NIC (GePNIC) portals and CPPP did not return their tender lists to plain HTTP clients or to a headless browser from the development machine: the list URL answered "session expired" and the menu links had no targets. Those portals may need the BrowserCollector or a reviewed bypass.
 
 Rules the code adds to the design:
@@ -197,10 +206,9 @@ Rules the code adds to the design:
 * Turning a source on again (PATCH status active) sets consecutive\_failures back to 0, so the circuit breaker starts again.
 * If an admin pauses a source while it runs, the run is still recorded and the source stays paused.
 * tender.collected.closing\_at is the text the portal shows; the processor parses it.
-* Until change detection is built, new\_count equals found\_count and every row found is published.
 * When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. No alert rule watches that gauge yet (open point for metrics-and-alerts.md).
 
-Not built yet: the api\_json and browser plugins, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the per-site request rate limit across runs, change detection, the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
+Not built yet: the api\_json and browser plugins, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the per-site request rate limit across runs, purging old row hashes, the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
 
 ## Plugin Interface (code)
 

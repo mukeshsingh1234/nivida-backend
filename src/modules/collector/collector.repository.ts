@@ -281,4 +281,37 @@ export class CollectorRepository {
     const row = rows[0];
     return row ? { active: row.active, consecutiveFailures: row.consecutive_failures } : undefined;
   }
+
+  /** Stored row hashes of these tenders of one source (change detection). */
+  async findRowHashes(
+    tx: DbClient,
+    sourceId: number,
+    externalIds: string[],
+  ): Promise<Map<string, string>> {
+    if (externalIds.length === 0) return new Map();
+    const { rows } = await tx.query<{ external_id: string; row_hash: string }>(
+      `SELECT external_id, row_hash FROM source_row_hashes
+       WHERE source_id = $1 AND external_id = ANY($2::varchar[])`,
+      [sourceId, externalIds],
+    );
+    return new Map(rows.map((row) => [row.external_id, row.row_hash]));
+  }
+
+  /** Stores the hash of every row seen in a run and moves last_seen_at. */
+  async saveRowHashes(
+    tx: DbClient,
+    sourceId: number,
+    hashes: { externalId: string; hash: string }[],
+    seenAt: Date,
+  ): Promise<void> {
+    if (hashes.length === 0) return;
+    await tx.query(
+      `INSERT INTO source_row_hashes (source_id, external_id, row_hash, first_seen_at, last_seen_at)
+       SELECT $1, h.external_id, h.row_hash, $4, $4
+       FROM unnest($2::varchar[], $3::char(64)[]) AS h(external_id, row_hash)
+       ON CONFLICT (source_id, external_id) DO UPDATE
+       SET row_hash = EXCLUDED.row_hash, last_seen_at = EXCLUDED.last_seen_at`,
+      [sourceId, hashes.map((h) => h.externalId), hashes.map((h) => h.hash), seenAt],
+    );
+  }
 }

@@ -216,6 +216,7 @@ PostgreSQL holds all structured data, and the pgvector extension stores the tend
 ```mermaid
 erDiagram
     sources ||--o{ collection_runs : "has"
+    sources ||--o{ source_row_hashes : "remembers"
     sources ||--o{ tenders : "first found"
     tenders ||--|| tender_ai : "has"
     tenders ||--o{ tender_versions : "has"
@@ -390,6 +391,7 @@ erDiagram
 | Table | Main columns (type) | Keys and indexes |
 | :---- | :---- | :---- |
 | collection\_runs | started\_at, finished\_at (TIMESTAMPTZ), status (run\_status: ok, failed, blocked, layout\_changed), detail (response\_status: the classifier result, nullable), retried (BOOLEAN), found\_count, new\_count (INT), http\_status (INT), error (TEXT) | PK id; FK source\_id; index (source\_id, started\_at) |
+| source\_row\_hashes | external\_id (VARCHAR 120), row\_hash (CHAR 64, SHA-256 of the cleaned row), first\_seen\_at, last\_seen\_at (TIMESTAMPTZ) | PK (source\_id, external\_id); FK source\_id; index last\_seen\_at. Change detection, see [collector](modules/collector.md#change-detection) |
 | tender\_versions | version\_no (INT), changes\_json (JSONB), ai\_change\_note (TEXT), created\_at | PK id; FK tender\_id; unique (tender\_id, version\_no) |
 | tender\_documents | url (TEXT), storage\_path (TEXT), sha256 (CHAR 64), size\_bytes (BIGINT), protection\_status (enum), extracted\_text (TEXT) | PK id; FK version\_id; index sha256 (AI cache) |
 | tender\_ai | summary (TEXT), fields\_json (JSONB, schema in AI Extraction Model below), schema\_version (INT), model (VARCHAR), embedding (VECTOR 1536\) | PK \= FK tender\_id; HNSW index on embedding |

@@ -34,7 +34,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.query('TRUNCATE sources, collection_runs RESTART IDENTITY');
+  await db.query('TRUNCATE sources, collection_runs, source_row_hashes RESTART IDENTITY');
 });
 
 function makeApp() {
