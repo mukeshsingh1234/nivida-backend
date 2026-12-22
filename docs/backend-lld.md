@@ -48,7 +48,7 @@ nivida-backend/
 │   │   │   ├── collector.scheduler.ts   # ticks every minute, calls service.tick()
 │   │   │   ├── collector.schedule.ts    # next_run_at from the cron schedule (cron-parser)
 │   │   │   ├── collector.metrics.ts     # collector metrics of metrics-and-alerts.md
-│   │   │   └── plugins/                 # plugin.ts (interface), registry.ts; website, api-json, browser later
+│   │   │   └── plugins/                 # plugin.ts, registry.ts, website.ts, classifier.ts, http.ts; api-json, browser later
 │   │   ├── processor/             # Tender Processor
 │   │   │   ├── processor.router.ts      # tender detail and save APIs
 │   │   │   ├── processor.service.ts     # pipeline runner, amendment check, versions

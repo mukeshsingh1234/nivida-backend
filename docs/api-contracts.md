@@ -323,7 +323,7 @@ All admin routes need role \= admin. A normal user gets 403 FORBIDDEN on every o
 ```
 GET /admin/sources   200
 { "items": [ { "id": 3, "name": "uktenders", "type": "website", "base_url": "https\://uktenders.gov.in",
-               "schedule": "0 */2 * * *", "settings": { "list_selector": "#activeTenders tr", "pages": 3 },
+               "schedule": "0 */2 * * *", "settings": { "table_selector": "#activeTenders", "row_selector": "tr", "fields": {...}, "pages": 3 },
                "status": "active", "next_run_at": "2026-12-18T08:00:00Z",
                "last_success_at": "2026-12-18T06:00:04Z",
                "last_run": { "status": "ok", "found": 41, "new": 6 } } ] }
@@ -331,8 +331,9 @@ last_run and last_success_at are null before the first run; next_run_at is null 
 
 POST /admin/sources
 { "name": "cppp", "type": "website", "base_url": "https\://eprocure.gov.in",
-  "schedule": "30 */3 * * *", "settings": { "list_selector": "table.list tr" } }
+  "schedule": "30 */3 * * *", "settings": { "table_selector": "table.list", "row_selector": "tr", "fields": {...} } }
 type: website | api_json    settings: optional object, default {}    schedule: 5-field cron, UTC
+settings for type website: see collector.md, Website Plugin Settings
 201 Created -> same shape as one item above, status "active"
 
 PATCH /admin/sources/3   { "status": "paused" }       status: active | paused
