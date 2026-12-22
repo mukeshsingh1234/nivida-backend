@@ -10,6 +10,7 @@ import { runMigrations } from '../../../../src/database/migrator';
 import { createCollectorModule } from '../../../../src/modules/collector';
 import { createMetrics } from '../../../../src/shared/metrics/metrics';
 import { signSessionToken } from '../../../../src/shared/utils/session-token';
+import { FakeQueue } from '../../../helpers/fake-queue';
 import { startPostgres } from '../../../helpers/postgres';
 import { silenceLogger } from '../../../helpers/silence-logger';
 
@@ -38,7 +39,13 @@ beforeEach(async () => {
 
 function makeApp() {
   const metrics = createMetrics({ version: 't', commit: 't' });
-  const collector = createCollectorModule(db, { jwtSecret: SECRET, now: () => NOW });
+  const collector = createCollectorModule(db, {
+    jwtSecret: SECRET,
+    now: () => NOW,
+    queue: new FakeQueue(),
+    registry: metrics.registry,
+    plugins: [],
+  });
   return createApp({
     env: { FRONTEND_ORIGIN: 'http://localhost:3000', JSON_BODY_LIMIT: '100kb', APP_VERSION: 't' },
     metrics,

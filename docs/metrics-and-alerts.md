@@ -29,7 +29,7 @@ Worker       :9100/metrics  ┘                │
 * Names are snake_case and end with the base unit: _seconds, _bytes, _rupees. Counters end with _total.
 * Labels only take values from a small fixed set: route, method, status_class, topic, source, channel, outcome. Never user_id, tender_id, email or a raw URL, because each new value creates a new time series and Prometheus slows down.
 * route is the Express route pattern (/tenders/:id), not the real path.
-* HTTP histograms use buckets 0.05, 0.1, 0.25, 0.5, 1, 2.5 and 5 seconds. Job histograms use 0.5, 1, 5, 15, 30, 60 and 120 seconds.
+* HTTP histograms use buckets 0.05, 0.1, 0.25, 0.5, 1, 2.5 and 5 seconds. Job histograms use 0.5, 1, 5, 15, 30, 60 and 120 seconds. nivida\_collector\_run\_duration\_seconds uses 1, 5, 15, 30, 60, 120, 180, 300 and 600 seconds, because a run can include the 2-minute retry wait.
 ```
 
 ## Generic metrics

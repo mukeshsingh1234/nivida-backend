@@ -42,10 +42,13 @@ nivida-backend/
 │   ├── modules/
 │   │   ├── collector/             # Collector
 │   │   │   ├── collector.router.ts      # admin source APIs
-│   │   │   ├── collector.middleware.ts  # validate source config
-│   │   │   ├── collector.service.ts     # run source, scheduler, bot-detection classifier
+│   │   │   ├── collector.schemas.ts     # zod schemas, cron check
+│   │   │   ├── collector.service.ts     # admin source logic, scheduler tick, run source, retry
 │   │   │   ├── collector.repository.ts  # sources, collection_runs (SQL)
-│   │   │   └── plugins/                 # collector-plugin.ts, website, api-json, browser, registry
+│   │   │   ├── collector.scheduler.ts   # ticks every minute, calls service.tick()
+│   │   │   ├── collector.schedule.ts    # next_run_at from the cron schedule (cron-parser)
+│   │   │   ├── collector.metrics.ts     # collector metrics of metrics-and-alerts.md
+│   │   │   └── plugins/                 # plugin.ts (interface), registry.ts; website, api-json, browser later
 │   │   ├── processor/             # Tender Processor
 │   │   │   ├── processor.router.ts      # tender detail and save APIs
 │   │   │   ├── processor.service.ts     # pipeline runner, amendment check, versions

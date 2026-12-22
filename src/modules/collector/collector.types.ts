@@ -44,3 +44,32 @@ export type CollectionRun = {
 
 /** Position in the newest-first runs list. */
 export type RunCursor = { startedAt: Date; id: number };
+
+/** A source the scheduler has claimed for a run. */
+export type DueSource = {
+  id: number;
+  name: string;
+  type: SourceType;
+  baseUrl: string;
+  settings: Record<string, unknown>;
+  schedule: string;
+  /** finished_at of the last good run; plugins fetch what is new since then. */
+  lastSuccessAt: Date | null;
+};
+
+/** A finished run, written to collection_runs in one row. */
+export type NewRun = {
+  sourceId: number;
+  startedAt: Date;
+  finishedAt: Date;
+  status: RunStatus;
+  detail: ResponseStatus | null;
+  retried: boolean;
+  found: number;
+  new: number;
+  httpStatus: number | null;
+  error: string | null;
+};
+
+/** The source after a run: whether it is still active and its failures in a row. */
+export type SourceAfterRun = { active: boolean; consecutiveFailures: number };
