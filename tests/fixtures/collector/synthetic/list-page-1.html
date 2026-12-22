@@ -1,0 +1,42 @@
+<!-- Synthetic test page, not a copy of any real portal. -->
+<html>
+  <body>
+    <form id="login">
+      <input name="UserName" /><img id="captchaImage" src="/captcha.png" /><input
+        name="CaptchaText"
+      />
+    </form>
+    <table id="activeTenders">
+      <tr>
+        <th>S.No</th>
+        <th>Title and Ref. No.</th>
+        <th>Organisation</th>
+        <th>Closing Date</th>
+      </tr>
+      <tr>
+        <td>1</td>
+        <td>
+          <a class="title" href="/tender/101">Construction of rural road at Block A</a>
+          <span class="ref">2026_PWD_101_1</span>
+        </td>
+        <td class="org">Public Works Department</td>
+        <td class="closing">30-Dec-2026 03:00 PM</td>
+        <td>
+          <a class="doc" href="/docs/101-nit.pdf">NIT</a
+          ><a class="doc" href="https://files.example.in/101-boq.xls">BOQ</a>
+        </td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>
+          <a class="title" href="tender/102">Supply of water pipes</a>
+          <span class="ref">2026_JAL_102_1</span>
+        </td>
+        <td class="org">Jal Sansthan</td>
+        <td class="closing">05-Jan-2027 11:00 AM</td>
+        <td></td>
+      </tr>
+    </table>
+    <a id="linkNext" href="/list?page=2">Next &gt;</a>
+  </body>
+</html>

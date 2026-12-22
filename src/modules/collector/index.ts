@@ -16,6 +16,7 @@ import { createPluginRegistry } from './plugins/registry';
 
 export type { CollectorService, Source } from './collector.service';
 export type { CollectorPlugin, FetchResult, RawTender } from './plugins/plugin';
+export { createWebsitePlugin } from './plugins/website';
 
 export type CollectorModuleDeps = {
   jwtSecret: string;
