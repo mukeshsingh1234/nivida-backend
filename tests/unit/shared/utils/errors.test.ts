@@ -28,6 +28,7 @@ describe('ERROR_CODES', () => {
       SOURCE_NAME_TAKEN: 409,
       JOB_NOT_DEAD: 409,
       PHONE_TAKEN: 409,
+      UNSUBSCRIBE_LINK_INVALID: 400,
       INTERNAL_ERROR: 500,
     });
   });

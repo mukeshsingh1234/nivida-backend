@@ -161,12 +161,15 @@ PATCH /me/channels/32   { "enabled": false }        turn alerts on this channel 
 
 GET /me/channels also returns unsubscribed_at and unsubscribed_via (null while the channel is on).
 
+Turning a channel off sets unsubscribed\_via = settings. Turning it off again keeps the first unsubscribed\_at and unsubscribed\_via. Turning it on clears both. Only a verified channel can be turned on; an unverified one answers 422 with the field message below. Another user's channel answers 404 NOT\_FOUND.
+
 ```
 Errors
 404 NOT_FOUND              "We couldn't find what you were looking for."
 409 CHANNEL_EXISTS         "This channel is already added."
 400 CHANNEL_CODE_INVALID   "That code didn't match. Check the latest message we sent."
 422 VALIDATION_ERROR       "Enter a valid WhatsApp number."
+422 VALIDATION_ERROR       "Verify this channel before turning alerts on."   (PATCH enabled: true, field enabled)
 ```
 
 ## Tenders and recommendations

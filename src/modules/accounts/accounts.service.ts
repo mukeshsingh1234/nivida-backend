@@ -5,7 +5,13 @@ import bcrypt from 'bcryptjs';
 import { withTransaction } from '../../database/db';
 import type { Db } from '../../database/db';
 import type { Mailer } from '../../shared/email/mailer';
-import { AppError, ConflictError, UnauthenticatedError } from '../../shared/utils/errors';
+import {
+  AppError,
+  ConflictError,
+  NotFoundError,
+  UnauthenticatedError,
+  ValidationError,
+} from '../../shared/utils/errors';
 import { logger } from '../../shared/utils/logger';
 import { err, ok } from '../../shared/utils/result';
 import type { Result } from '../../shared/utils/result';
@@ -13,7 +19,7 @@ import { signSessionToken } from '../../shared/utils/session-token';
 import type { AccountsMetrics } from './accounts.metrics';
 import type { AccountsRepository } from './accounts.repository';
 import type { UpdateMeInput } from './accounts.schemas';
-import type { User } from './accounts.types';
+import type { AlertChannel, UnsubscribeVia, User } from './accounts.types';
 
 /** A code is valid for 10 minutes (api-contracts.md, expires_in = 600). */
 export const OTP_TTL_SECONDS = 600;
@@ -34,13 +40,16 @@ export type AccountsServiceDeps = {
   generateCode?: () => string;
 };
 
-export type { User } from './accounts.types';
+export type { AlertChannel, UnsubscribeVia, User } from './accounts.types';
 
 export type LoginResult = { user: User; isNew: boolean; token: string };
 
 /** What happened inside the verify transaction. A wrong code commits its new count. */
 type VerifyOutcome =
   { kind: 'wrong'; locked: boolean } | { kind: 'login'; user: User; created: boolean };
+
+/** Shown when a channel that was never verified is turned on (api-contracts.md, Alert channels). */
+export const VERIFY_CHANNEL_FIRST_MESSAGE = 'Verify this channel before turning alerts on.';
 
 const sixDigits = (): string => String(randomInt(0, 1_000_000)).padStart(6, '0');
 
@@ -143,5 +152,55 @@ export class AccountsService {
     const updated = await this.deps.repo.updateUser(userId, fields);
     if (updated === 'phone_taken') return err(new ConflictError('PHONE_TAKEN'));
     return updated ? ok(updated) : err(new UnauthenticatedError());
+  }
+
+  /** The user's alert channels, with unsubscribed_at / unsubscribed_via (null while on). */
+  async listChannels(userId: number): Promise<Result<AlertChannel[], AppError>> {
+    return ok(await this.deps.repo.listChannels(userId));
+  }
+
+  /**
+   * PATCH /me/channels/{id}. Off = unsubscribe with via 'settings'; on = clear the unsubscribe
+   * state. Only a verified channel can be turned on. Another user's channel is NOT_FOUND.
+   */
+  async setChannelEnabled(
+    userId: number,
+    channelId: number,
+    enabled: boolean,
+  ): Promise<Result<AlertChannel, AppError>> {
+    const channel = await this.deps.repo.findUserChannel(userId, channelId);
+    if (!channel) return err(new NotFoundError());
+
+    if (!enabled) {
+      const result = await this.unsubscribeChannel(channel.id, 'settings');
+      // The channel can only be gone here if it was deleted in between.
+      return result.mapErr(() => new NotFoundError());
+    }
+
+    if (channel.enabled) return ok(channel);
+    const updated = channel.verified ? await this.deps.repo.enableChannel(channel.id) : undefined;
+    if (!updated) {
+      return err(
+        new ValidationError([{ field: 'enabled', message: VERIFY_CHANNEL_FIRST_MESSAGE }]),
+      );
+    }
+    logger.info('channel enabled', { channel_id: channel.id, channel: channel.type });
+    return ok(updated);
+  }
+
+  /**
+   * Stops alerts on one channel: enabled = false, unsubscribed_at and unsubscribed_via recorded.
+   * Every way of unsubscribing (link, List-Unsubscribe header, WhatsApp STOP, spam complaint,
+   * Settings) goes through here. Idempotent: a second call keeps the first time and via.
+   * An unknown channel returns UNSUBSCRIBE_LINK_INVALID.
+   */
+  async unsubscribeChannel(
+    channelId: number,
+    via: UnsubscribeVia,
+  ): Promise<Result<AlertChannel, AppError>> {
+    const channel = await this.deps.repo.unsubscribeChannel(channelId, via, this.now());
+    if (!channel) return err(new AppError('UNSUBSCRIBE_LINK_INVALID'));
+    logger.info('channel unsubscribed', { channel_id: channel.id, channel: channel.type, via });
+    return ok(channel);
   }
 }

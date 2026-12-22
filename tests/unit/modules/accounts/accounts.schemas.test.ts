@@ -1,6 +1,8 @@
 import {
+  channelIdParamsSchema,
   otpRequestSchema,
   otpVerifySchema,
+  updateChannelSchema,
   updateMeSchema,
 } from '../../../../src/modules/accounts/accounts.schemas';
 
@@ -59,4 +61,29 @@ describe('updateMeSchema', () => {
     expect(updateMeSchema.safeParse({ name: 'x'.repeat(101) }).success).toBe(false);
     expect(updateMeSchema.safeParse({ name: '   ' }).success).toBe(false);
   });
+});
+
+describe('channelIdParamsSchema', () => {
+  it('turns the path id into a number', () => {
+    expect(channelIdParamsSchema.parse({ id: '32' })).toEqual({ id: 32 });
+  });
+
+  it.each(['0', '-1', '1.5', 'abc'])('rejects id %s', (id) => {
+    expect(channelIdParamsSchema.safeParse({ id }).success).toBe(false);
+  });
+});
+
+describe('updateChannelSchema', () => {
+  it.each([true, false])('accepts enabled = %s', (enabled) => {
+    expect(updateChannelSchema.parse({ enabled })).toEqual({ enabled });
+  });
+
+  it.each([[{}], [{ enabled: 'false' }], [{ enabled: 0 }], [{ enabled: null }]])(
+    'rejects %j',
+    (body) => {
+      expect(messages(updateChannelSchema.safeParse(body))).toEqual([
+        'enabled must be true or false.',
+      ]);
+    },
+  );
 });

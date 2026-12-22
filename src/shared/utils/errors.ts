@@ -30,6 +30,10 @@ export const ERROR_CODES = {
     status: 409,
     message: 'This mobile number is already used by another account.',
   },
+  UNSUBSCRIBE_LINK_INVALID: {
+    status: 400,
+    message: 'This unsubscribe link is not valid. You can turn off alerts in Settings.',
+  },
   INTERNAL_ERROR: {
     status: 500,
     message: 'Something went wrong on our side. Please try again in a few minutes.',

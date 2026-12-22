@@ -1,6 +1,6 @@
 import type { Db, DbClient } from '../../database/db';
 import type { UserRole } from '../../types/session';
-import type { OtpRecord, User } from './accounts.types';
+import type { AlertChannel, OtpRecord, UnsubscribeVia, User } from './accounts.types';
 
 type Executor = Db | DbClient;
 
@@ -13,7 +13,20 @@ type UserRow = {
   created_at: Date;
 };
 
+type ChannelRow = {
+  id: string;
+  user_id: string;
+  type: AlertChannel['type'];
+  address: string;
+  verified: boolean;
+  enabled: boolean;
+  unsubscribed_at: Date | null;
+  unsubscribed_via: UnsubscribeVia | null;
+};
+
 const USER_COLUMNS = 'id, email, name, phone, role, created_at';
+const CHANNEL_COLUMNS =
+  'id, user_id, type, address, verified, enabled, unsubscribed_at, unsubscribed_via';
 const UNIQUE_VIOLATION = '23505';
 
 function toUser(row: UserRow): User {
@@ -27,12 +40,25 @@ function toUser(row: UserRow): User {
   };
 }
 
+function toChannel(row: ChannelRow): AlertChannel {
+  return {
+    id: Number(row.id),
+    userId: Number(row.user_id),
+    type: row.type,
+    address: row.address,
+    verified: row.verified,
+    enabled: row.enabled,
+    unsubscribedAt: row.unsubscribed_at,
+    unsubscribedVia: row.unsubscribed_via,
+  };
+}
+
 function isUniqueViolation(error: unknown, constraint: string): boolean {
   const pgError = error as { code?: string; constraint?: string };
   return pgError.code === UNIQUE_VIOLATION && pgError.constraint === constraint;
 }
 
-/** users and otp_codes. Only this file has accounts SQL. */
+/** users, otp_codes and alert_channels. Only this file has accounts SQL. */
 export class AccountsRepository {
   constructor(private readonly db: Db) {}
 
@@ -152,5 +178,56 @@ export class AccountsRepository {
       if (isUniqueViolation(error, 'users_phone_key')) return 'phone_taken';
       throw error;
     }
+  }
+
+  async listChannels(userId: number): Promise<AlertChannel[]> {
+    const { rows } = await this.db.query<ChannelRow>(
+      `SELECT ${CHANNEL_COLUMNS} FROM alert_channels WHERE user_id = $1 ORDER BY id`,
+      [userId],
+    );
+    return rows.map(toChannel);
+  }
+
+  /** The channel only if it belongs to the user, so nobody can reach another user's channel. */
+  async findUserChannel(userId: number, channelId: number): Promise<AlertChannel | undefined> {
+    const { rows } = await this.db.query<ChannelRow>(
+      `SELECT ${CHANNEL_COLUMNS} FROM alert_channels WHERE id = $1 AND user_id = $2`,
+      [channelId, userId],
+    );
+    return rows[0] ? toChannel(rows[0]) : undefined;
+  }
+
+  /**
+   * Turns the channel off. Idempotent: a channel that is already unsubscribed keeps its first
+   * unsubscribed_at and unsubscribed_via. Returns undefined for an unknown channel.
+   */
+  async unsubscribeChannel(
+    channelId: number,
+    via: UnsubscribeVia,
+    at: Date,
+  ): Promise<AlertChannel | undefined> {
+    const { rows } = await this.db.query<ChannelRow>(
+      `UPDATE alert_channels
+       SET enabled = false,
+           unsubscribed_at  = COALESCE(unsubscribed_at, $3),
+           unsubscribed_via = COALESCE(unsubscribed_via, $2),
+           updated_at = now()
+       WHERE id = $1
+       RETURNING ${CHANNEL_COLUMNS}`,
+      [channelId, via, at],
+    );
+    return rows[0] ? toChannel(rows[0]) : undefined;
+  }
+
+  /** Turns a verified channel on again and clears the unsubscribe state. */
+  async enableChannel(channelId: number): Promise<AlertChannel | undefined> {
+    const { rows } = await this.db.query<ChannelRow>(
+      `UPDATE alert_channels
+       SET enabled = true, unsubscribed_at = NULL, unsubscribed_via = NULL, updated_at = now()
+       WHERE id = $1 AND verified
+       RETURNING ${CHANNEL_COLUMNS}`,
+      [channelId],
+    );
+    return rows[0] ? toChannel(rows[0]) : undefined;
   }
 }

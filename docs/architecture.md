@@ -313,6 +313,7 @@ erDiagram
         boolean verified
         boolean enabled
         timestamptz unsubscribed_at
+        unsubscribe_via unsubscribed_via
     }
     matches {
         bigint id PK

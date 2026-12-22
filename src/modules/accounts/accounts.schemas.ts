@@ -45,3 +45,19 @@ export const updateMeSchema = z.object({
 export type OtpRequestInput = z.infer<typeof otpRequestSchema>;
 export type OtpVerifyInput = z.infer<typeof otpVerifySchema>;
 export type UpdateMeInput = z.infer<typeof updateMeSchema>;
+
+/** Path parameter of /me/channels/{id}. */
+export const channelIdParamsSchema = z.object({
+  id: z.coerce
+    .number({ error: 'Channel id must be a positive whole number.' })
+    .int('Channel id must be a positive whole number.')
+    .positive('Channel id must be a positive whole number.'),
+});
+
+/** PATCH /me/channels/{id}: turn alerts on this channel off or on. */
+export const updateChannelSchema = z.object({
+  enabled: z.boolean({ error: 'enabled must be true or false.' }),
+});
+
+export type ChannelIdParams = z.infer<typeof channelIdParamsSchema>;
+export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
