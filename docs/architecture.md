@@ -234,6 +234,7 @@ erDiagram
         bigint id PK
         varchar name
         source_type type
+        varchar base_url
         jsonb config_json
         varchar schedule
         boolean active
@@ -246,6 +247,7 @@ erDiagram
         bigint source_id FK
         timestamptz started_at
         run_status status
+        response_status detail
         int found_count
         text error
     }
@@ -359,9 +361,14 @@ erDiagram
 | id | BIGINT | No | PK | Source ID |
 | name | VARCHAR(120) | No | Unique | For example "Uttarakhand eProcurement" |
 | type | source\_type enum | No |  | website, api\_json, rss, browser |
-| config\_json | JSONB | No |  | URL, selectors or JSON paths, rate limit, browser profile, proxy pool, bypass settings |
+| base\_url | VARCHAR(500) | No |  | Home page of the portal, for example https\://uktenders.gov.in |
+| config\_json | JSONB | No | default {} | Page URLs, selectors or JSON paths, rate limit, browser profile, proxy pool, bypass settings |
 | schedule | VARCHAR(50) | No |  | Cron expression, for example every 30 minutes |
 | active | BOOLEAN | No | default true | Paused sources are skipped; circuit breaker sets false |
+| next\_run\_at | TIMESTAMPTZ | Yes | Index | Next scheduled run; null while paused |
+| running\_since | TIMESTAMPTZ | Yes |  | Set while a run is going (one run per source at a time) |
+| consecutive\_failures | INT | No | default 0 | Failed runs in a row; 5 pause the source |
+| created\_at, updated\_at | TIMESTAMPTZ | No |  | Audit times |
 
 **tenders** \- one row per tender (or other opportunity, see Beyond Tenders), whatever the number of versions.
 
@@ -382,7 +389,7 @@ erDiagram
 
 | Table | Main columns (type) | Keys and indexes |
 | :---- | :---- | :---- |
-| collection\_runs | started\_at, finished\_at (TIMESTAMPTZ), status (run\_status), found\_count, new\_count (INT), http\_status (INT), error (TEXT) | PK id; FK source\_id; index (source\_id, started\_at) |
+| collection\_runs | started\_at, finished\_at (TIMESTAMPTZ), status (run\_status: ok, failed, blocked, layout\_changed), detail (response\_status: the classifier result, nullable), retried (BOOLEAN), found\_count, new\_count (INT), http\_status (INT), error (TEXT) | PK id; FK source\_id; index (source\_id, started\_at) |
 | tender\_versions | version\_no (INT), changes\_json (JSONB), ai\_change\_note (TEXT), created\_at | PK id; FK tender\_id; unique (tender\_id, version\_no) |
 | tender\_documents | url (TEXT), storage\_path (TEXT), sha256 (CHAR 64), size\_bytes (BIGINT), protection\_status (enum), extracted\_text (TEXT) | PK id; FK version\_id; index sha256 (AI cache) |
 | tender\_ai | summary (TEXT), fields\_json (JSONB, schema in AI Extraction Model below), schema\_version (INT), model (VARCHAR), embedding (VECTOR 1536\) | PK \= FK tender\_id; HNSW index on embedding |

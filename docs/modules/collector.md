@@ -42,7 +42,7 @@ classDiagram
 | :---- | :---- |
 | Collector interface | fetch(since) returns a list of raw tenders; health() reports ok, down or blocked |
 | Plugins | WebsiteCollector (HTML pages with CSS/XPath selectors and paging), ApiJsonCollector (JSON APIs with a field map); later RssCollector, EmailCollector |
-| Source registry | Table sources: name, type, URL, settings (JSON), schedule, active flag. Adding a portal of a known type needs only a new row |
+| Source registry | Table sources: name, type, base URL, settings (config\_json), schedule (5-field cron in UTC, parsed with cron-parser), active flag. Adding a portal of a known type needs only a new row. Admins manage it through /admin/sources |
 | Scheduler | Runs each source on its own schedule (busy portals every 10 minutes, quiet ones hourly). Only one run per source at a time and only one retry - see Collection Runs and Retries |
 | Bot detection | Every response is classified (ok, rate limited, JavaScript only, blocked, CAPTCHA, layout changed) and the collector works around the protection - see Handling bot detection |
 | Output | Publishes one tender.collected event per raw tender; records every run in collection\_runs |
@@ -51,7 +51,7 @@ Example of a source configuration and the event it produces:
 
 ```
 source:  { "name": "Uttarakhand eProcurement", "type": "website",
-            "url": "https\://uktenders.gov.in", "schedule": "*/10 * * * *",
+            "base_url": "https\://uktenders.gov.in", "schedule": "*/10 * * * *",
             "settings": { "list_selector": "#activeTenders tr", "pages": 3 } }
 
 ```
@@ -106,6 +106,15 @@ Many government portals protect themselves from automated traffic with rate limi
 | layout\_changed | HTTP 200 but the expected table or fields are missing | Alert the admin to update this source's selectors; keep the last good data |
 | error | Timeout, DNS or connection failure | Retry once after 2 minutes, then record the failure and wait for the next schedule (see Collection Runs and Retries) |
 
+**Run status.** The classifier gives every response one of the seven statuses above; the run records it in collection\_runs.detail. collection\_runs.status, the admin API and nivida\_collector\_runs\_total use four values, mapped from the final result of the run (after any bypass):
+
+| Classifier result (detail) | Run status |
+| :---- | :---- |
+| ok | ok |
+| layout\_changed | layout\_changed |
+| blocked, captcha, js\_required | blocked |
+| rate\_limited, error | failed |
+
 **Step 2 - Look like a normal visitor.** Each source has a browser profile in its config: a current browser user agent, normal browser headers, language en-IN, time zone Asia/Kolkata, and cookies kept for the whole session like a real visit. Requests to one site go one at a time with a random 2-6 second gap, and schedules are spread so a portal does not see a burst on the hour.
 
 **Step 3 - Proxy pool.** A source can have a proxy pool (Indian IPs). The collector keeps one proxy per session and moves to the next one only when it is blocked. The health of each proxy is tracked, and a proxy that keeps failing is dropped from the pool.
@@ -145,6 +154,10 @@ flowchart TD
 ## Change Detection
 
 Pages that have not changed are not processed again. We do not rely on ETag or Last-Modified headers: most government portals do not send them, or send values that change on every request. Instead the collector removes the parts of the listing page that change on every load (timestamps, session IDs, CSRF tokens, visitor counters), takes a SHA-256 hash of each tender row, and compares it with the hash stored for that source. Only new or changed rows are published as tender.collected. Detail pages and documents are compared by their own hashes in the [processor](processor.md#amendment-flow).
+
+## Tables and Build Status
+
+sources and collection\_runs belong to this module (migration 005-collector-sources.sql); see the data model in [architecture.md](../architecture.md). Built so far: the tables and the admin source APIs (GET, POST, PATCH /admin/sources and GET /admin/sources/{id}/runs). Not built yet: the scheduler, the plugins, the classifier, change detection and the collector metrics.
 
 ## Plugin Interface (code)
 
