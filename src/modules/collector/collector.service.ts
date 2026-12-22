@@ -1,19 +1,84 @@
+import { randomUUID } from 'node:crypto';
+
+import { withTransaction } from '../../database/db';
+import type { Db } from '../../database/db';
+import type { Queue } from '../../shared/queue/queue';
 import type { AppError } from '../../shared/utils/errors';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/utils/errors';
 import { logger } from '../../shared/utils/logger';
 import { err, ok } from '../../shared/utils/result';
 import type { Result } from '../../shared/utils/result';
+import { toIsoUtc } from '../../shared/utils/time';
+import type { CollectorMetrics } from './collector.metrics';
 import type { CollectorRepository } from './collector.repository';
 import { nextRunAt } from './collector.schedule';
 import type { CreateSourceInput } from './collector.schemas';
-import type { CollectionRun, RunCursor, Source } from './collector.types';
+import type {
+  CollectionRun,
+  DueSource,
+  ResponseStatus,
+  RunCursor,
+  RunStatus,
+  Source,
+} from './collector.types';
+import type { CollectorPlugin, FetchResult } from './plugins/plugin';
+import type { PluginRegistry } from './plugins/registry';
 
 export type { CollectionRun, Source } from './collector.types';
 
+/** Waits ms, or less if the signal aborts. Resolves true if the full time passed. */
+export type Sleep = (ms: number, signal: AbortSignal) => Promise<boolean>;
+
 export type CollectorServiceDeps = {
+  db: Db;
   repo: CollectorRepository;
+  queue: Queue;
+  plugins: PluginRegistry;
+  metrics: CollectorMetrics;
   now?: () => Date;
+  /** Replaced in tests so the 2-minute retry wait takes no time. */
+  sleep?: Sleep;
 };
+
+/** collector.md, Collection Runs and Retries. */
+export const RETRY_DELAY_MS = 2 * 60_000;
+export const DEAD_RUN_MS = 30 * 60_000;
+export const MAX_CONSECUTIVE_FAILURES = 5;
+const MAX_ERROR_LENGTH = 500;
+
+const defaultSleep: Sleep = (ms, signal) =>
+  new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+
+/** The run status for a classifier result (collector.md, Handling Bot Detection, Run status). */
+export function toRunStatus(detail: ResponseStatus): RunStatus {
+  switch (detail) {
+    case 'ok':
+      return 'ok';
+    case 'layout_changed':
+      return 'layout_changed';
+    case 'blocked':
+    case 'captcha':
+    case 'js_required':
+      return 'blocked';
+    case 'rate_limited':
+    case 'error':
+      return 'failed';
+  }
+}
 
 export type RunsPage = { items: CollectionRun[]; nextCursor: string | null };
 
@@ -34,9 +99,13 @@ export function decodeRunCursor(cursor: string): RunCursor | undefined {
 
 export class CollectorService {
   private readonly now: () => Date;
+  private readonly sleep: Sleep;
+  private readonly running = new Set<Promise<void>>();
+  private readonly stopController = new AbortController();
 
   constructor(private readonly deps: CollectorServiceDeps) {
     this.now = deps.now ?? (() => new Date());
+    this.sleep = deps.sleep ?? defaultSleep;
   }
 
   async listSources(): Promise<Result<Source[], AppError>> {
@@ -76,6 +145,7 @@ export class CollectorService {
     const next = active ? nextRunAt(source.schedule, this.now()) : null;
     const updated = await this.deps.repo.setActive(id, active, next);
     if (!updated) return err(new NotFoundError());
+    this.deps.metrics.sourcePaused.set({ source: updated.name }, active ? 0 : 1);
     logger.info(active ? 'source resumed' : 'source paused', { source: updated.name });
     return ok(updated);
   }
@@ -98,5 +168,178 @@ export class CollectorService {
     const last = items[items.length - 1];
     const nextCursor = runs.length > limit && last ? encodeRunCursor(last) : null;
     return ok({ items, nextCursor });
+  }
+
+  /** Sets nivida_collector_source_paused for every source; call once at start-up. */
+  async initMetrics(): Promise<void> {
+    for (const { name, active } of await this.deps.repo.listSourceStates()) {
+      this.deps.metrics.sourcePaused.set({ source: name }, active ? 0 : 1);
+    }
+  }
+
+  /**
+   * One scheduler tick: free dead runs, skip due sources that are still running, then claim
+   * the due sources and start their runs. Runs go on in the background; see idle().
+   */
+  async tick(): Promise<void> {
+    if (this.stopController.signal.aborted) return;
+    const now = this.now();
+
+    for (const name of await this.deps.repo.releaseStaleRuns(
+      new Date(now.getTime() - DEAD_RUN_MS),
+    )) {
+      logger.warn('dead collection run released', { source: name });
+    }
+
+    for (const busy of await this.deps.repo.findBusyDueSources(now)) {
+      await this.deps.repo.setNextRunAt(busy.id, nextRunAt(busy.schedule, now));
+      this.deps.metrics.runsSkipped.inc({ source: busy.name });
+      logger.info('collection run skipped, previous run still going', { source: busy.name });
+    }
+
+    for (const source of await this.deps.repo.claimDueSources(now)) {
+      const run = this.runSource(source)
+        .catch((error: unknown) => {
+          // running_since stays set; the dead-run rule frees the source after 30 minutes.
+          logger.error('collection run crashed', { source: source.name, error });
+        })
+        .finally(() => this.running.delete(run));
+      this.running.add(run);
+    }
+  }
+
+  /** Resolves when every run started so far has finished. */
+  async idle(): Promise<void> {
+    while (this.running.size > 0) await Promise.allSettled([...this.running]);
+  }
+
+  /** Starts no new runs, cuts a waiting retry short, and waits for running runs to finish. */
+  async stop(): Promise<void> {
+    this.stopController.abort();
+    await this.idle();
+  }
+
+  /**
+   * Runs one claimed source: fetch, one retry after 2 minutes for a temporary error, then in one
+   * transaction record the run, release the source (or pause it after 5 failures in a row) and
+   * publish one tender.collected per tender.
+   */
+  private async runSource(source: DueSource): Promise<void> {
+    const startedAt = this.now();
+    const plugin = this.deps.plugins.get(source.type);
+    if (!plugin) {
+      // A deploy without the plugin is not the portal's fault, so it is not counted as a failure.
+      logger.warn('no collector plugin for source type, run skipped', {
+        source: source.name,
+        type: source.type,
+      });
+      await this.deps.repo.releaseSource(source.id, nextRunAt(source.schedule, startedAt));
+      return;
+    }
+
+    let result = await this.fetchOnce(plugin, source);
+    let retried = false;
+    if (result.status === 'error') {
+      if (await this.sleep(RETRY_DELAY_MS, this.stopController.signal)) {
+        retried = true;
+        result = await this.fetchOnce(plugin, source);
+      }
+    }
+
+    const finishedAt = this.now();
+    const status = toRunStatus(result.status);
+    const tenders = status === 'ok' ? result.tenders : [];
+    const correlationId = randomUUID();
+    const collectedAt = toIsoUtc(finishedAt);
+
+    const finished = await withTransaction<
+      { active: boolean; consecutiveFailures: number } | undefined,
+      never
+    >(this.deps.db, async (tx) => {
+      const after = await this.deps.repo.finishRun(
+        tx,
+        {
+          sourceId: source.id,
+          startedAt,
+          finishedAt,
+          status,
+          detail: result.status,
+          retried,
+          found: tenders.length,
+          // Change detection is not built yet, so every row found counts as new.
+          new: tenders.length,
+          httpStatus: result.httpStatus ?? null,
+          error: result.error ? result.error.slice(0, MAX_ERROR_LENGTH) : null,
+        },
+        nextRunAt(source.schedule, finishedAt),
+        MAX_CONSECUTIVE_FAILURES,
+      );
+      for (const tender of tenders) {
+        await this.deps.queue.publish(
+          'tender.collected',
+          {
+            correlation_id: correlationId,
+            source_id: source.id,
+            external_id: tender.externalId,
+            title: tender.title,
+            organisation: tender.organisation,
+            closing_at: tender.closingAt,
+            detail_url: tender.detailUrl,
+            document_urls: tender.documentUrls,
+            collected_at: collectedAt,
+          },
+          tx,
+        );
+      }
+      return ok(after);
+    });
+
+    const labels = { source: source.name };
+    const m = this.deps.metrics;
+    m.runs.inc({ ...labels, status });
+    m.runDuration.observe(labels, (finishedAt.getTime() - startedAt.getTime()) / 1000);
+    m.tendersFound.inc(labels, tenders.length);
+    if (status === 'ok') m.lastSuccess.set(labels, finishedAt.getTime() / 1000);
+
+    const after = finished.isOk() ? finished.value : undefined;
+    logger.info('collection run finished', {
+      source: source.name,
+      correlation_id: correlationId,
+      status,
+      detail: result.status,
+      retried,
+      found: tenders.length,
+    });
+    if (after && !after.active && status !== 'ok') {
+      m.sourcePaused.set(labels, 1);
+      if (after.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        logger.warn('source paused by the circuit breaker', {
+          source: source.name,
+          consecutive_failures: after.consecutiveFailures,
+        });
+      }
+    }
+  }
+
+  /** A plugin that throws is treated as a temporary error, like a timeout. */
+  private async fetchOnce(plugin: CollectorPlugin, source: DueSource): Promise<FetchResult> {
+    try {
+      return await plugin.fetch(
+        {
+          id: source.id,
+          name: source.name,
+          type: source.type,
+          baseUrl: source.baseUrl,
+          settings: source.settings,
+        },
+        source.lastSuccessAt,
+      );
+    } catch (error) {
+      return {
+        status: 'error',
+        tenders: [],
+        error: error instanceof Error ? error.message : 'plugin failed',
+      };
+    }
   }
 }

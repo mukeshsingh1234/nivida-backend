@@ -1,11 +1,14 @@
-import type { Db } from '../../database/db';
+import type { Db, DbClient } from '../../database/db';
 import type {
   CollectionRun,
+  DueSource,
+  NewRun,
   NewSource,
   ResponseStatus,
   RunCursor,
   RunStatus,
   Source,
+  SourceAfterRun,
   SourceType,
 } from './collector.types';
 
@@ -118,14 +121,20 @@ export class CollectorRepository {
     }
   }
 
-  /** Turns a source on (with its next run time) or off (next_run_at = null). */
+  /**
+   * Turns a source on (with its next run time) or off (next_run_at = null).
+   * Turning it on also resets consecutive_failures, so the circuit breaker starts again.
+   */
   async setActive(
     id: number,
     active: boolean,
     nextRunAt: Date | null,
   ): Promise<Source | undefined> {
     const { rowCount } = await this.db.query(
-      `UPDATE sources SET active = $2, next_run_at = $3, updated_at = now() WHERE id = $1`,
+      `UPDATE sources
+       SET active = $2, next_run_at = $3, updated_at = now(),
+           consecutive_failures = CASE WHEN $2 THEN 0 ELSE consecutive_failures END
+       WHERE id = $1`,
       [id, active, nextRunAt],
     );
     return rowCount ? this.findSource(id) : undefined;
@@ -142,5 +151,134 @@ export class CollectorRepository {
       [sourceId, after?.startedAt ?? null, after?.id ?? null, limit],
     );
     return rows.map(toRun);
+  }
+
+  /** Every source's name and active flag, to set nivida_collector_source_paused after a restart. */
+  async listSourceStates(): Promise<{ name: string; active: boolean }[]> {
+    const { rows } = await this.db.query<{ name: string; active: boolean }>(
+      'SELECT name, active FROM sources',
+    );
+    return rows;
+  }
+
+  /** Clears running_since of runs that started before `before` (dead runs). Returns the names. */
+  async releaseStaleRuns(before: Date): Promise<string[]> {
+    const { rows } = await this.db.query<{ name: string }>(
+      `UPDATE sources SET running_since = NULL, updated_at = now()
+       WHERE running_since < $1 RETURNING name`,
+      [before],
+    );
+    return rows.map((row) => row.name);
+  }
+
+  /** Active sources that are due but whose previous run is still going. */
+  async findBusyDueSources(now: Date): Promise<{ id: number; name: string; schedule: string }[]> {
+    const { rows } = await this.db.query<{ id: string; name: string; schedule: string }>(
+      `SELECT id, name, schedule FROM sources
+       WHERE active AND next_run_at <= $1 AND running_since IS NOT NULL`,
+      [now],
+    );
+    return rows.map((row) => ({ id: Number(row.id), name: row.name, schedule: row.schedule }));
+  }
+
+  async setNextRunAt(id: number, nextRunAt: Date): Promise<void> {
+    await this.db.query(
+      'UPDATE sources SET next_run_at = $2, updated_at = now() WHERE id = $1 AND active',
+      [id, nextRunAt],
+    );
+  }
+
+  /**
+   * Claims every active, due source that is not running by setting running_since in the same
+   * UPDATE. SKIP LOCKED keeps two ticks or two processes from claiming the same source.
+   */
+  async claimDueSources(now: Date): Promise<DueSource[]> {
+    const { rows } = await this.db.query<{
+      id: string;
+      name: string;
+      type: SourceType;
+      base_url: string;
+      config_json: Record<string, unknown>;
+      schedule: string;
+      last_success_at: Date | null;
+    }>(
+      `WITH due AS (
+         SELECT id FROM sources
+         WHERE active AND next_run_at <= $1 AND running_since IS NULL
+         ORDER BY next_run_at
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE sources s SET running_since = $1, updated_at = now()
+       FROM due WHERE s.id = due.id
+       RETURNING s.id, s.name, s.type, s.base_url, s.config_json, s.schedule,
+         (SELECT max(ok.finished_at) FROM collection_runs ok
+           WHERE ok.source_id = s.id AND ok.status = 'ok') AS last_success_at`,
+      [now],
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      name: row.name,
+      type: row.type,
+      baseUrl: row.base_url,
+      settings: row.config_json,
+      schedule: row.schedule,
+      lastSuccessAt: row.last_success_at,
+    }));
+  }
+
+  /** Lets a claimed source go without a run (for example when no plugin handles its type). */
+  async releaseSource(id: number, nextRunAt: Date): Promise<void> {
+    await this.db.query(
+      `UPDATE sources
+       SET running_since = NULL, updated_at = now(),
+           next_run_at = CASE WHEN active THEN $2::timestamptz ELSE NULL END
+       WHERE id = $1`,
+      [id, nextRunAt],
+    );
+  }
+
+  /**
+   * Records a finished run and releases the source, in the caller's transaction.
+   * A good run sets consecutive_failures to 0. A failed one adds 1, and at maxFailures the
+   * source is paused (active = false, next_run_at = null): the circuit breaker.
+   */
+  async finishRun(
+    tx: DbClient,
+    run: NewRun,
+    nextRunAt: Date,
+    maxFailures: number,
+  ): Promise<SourceAfterRun | undefined> {
+    await tx.query(
+      `INSERT INTO collection_runs (source_id, started_at, finished_at, status, detail, retried,
+         found_count, new_count, http_status, error)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [
+        run.sourceId,
+        run.startedAt,
+        run.finishedAt,
+        run.status,
+        run.detail,
+        run.retried,
+        run.found,
+        run.new,
+        run.httpStatus,
+        run.error,
+      ],
+    );
+    // In SET, every column on the right is the value from before this UPDATE.
+    const { rows } = await tx.query<{ active: boolean; consecutive_failures: number }>(
+      `UPDATE sources SET
+         running_since = NULL,
+         consecutive_failures = CASE WHEN $2 THEN 0 ELSE consecutive_failures + 1 END,
+         active = active AND ($2 OR consecutive_failures + 1 < $4),
+         next_run_at = CASE WHEN active AND ($2 OR consecutive_failures + 1 < $4)
+                            THEN $3::timestamptz ELSE NULL END,
+         updated_at = now()
+       WHERE id = $1
+       RETURNING active, consecutive_failures`,
+      [run.sourceId, run.status === 'ok', nextRunAt, maxFailures],
+    );
+    const row = rows[0];
+    return row ? { active: row.active, consecutiveFailures: row.consecutive_failures } : undefined;
   }
 }

@@ -1,15 +1,32 @@
+import { Registry } from 'prom-client';
+
+import type { Db, DbClient } from '../../../../src/database/db';
+import { createCollectorMetrics } from '../../../../src/modules/collector/collector.metrics';
 import type { CollectorRepository } from '../../../../src/modules/collector/collector.repository';
 import {
   CollectorService,
   decodeRunCursor,
   encodeRunCursor,
+  MAX_CONSECUTIVE_FAILURES,
+  RETRY_DELAY_MS,
+  toRunStatus,
 } from '../../../../src/modules/collector/collector.service';
+import type { Sleep } from '../../../../src/modules/collector/collector.service';
 import type {
   CollectionRun,
+  DueSource,
+  NewRun,
   NewSource,
+  ResponseStatus,
   RunCursor,
   Source,
 } from '../../../../src/modules/collector/collector.types';
+import type {
+  CollectorPlugin,
+  FetchResult,
+} from '../../../../src/modules/collector/plugins/plugin';
+import { createPluginRegistry } from '../../../../src/modules/collector/plugins/registry';
+import { FakeQueue } from '../../../helpers/fake-queue';
 import { silenceLogger } from '../../../helpers/silence-logger';
 
 silenceLogger();
@@ -47,6 +64,51 @@ class FakeRepo {
     Object.assign(source, { active, nextRunAt });
     return Promise.resolve({ ...source });
   }
+  finished: NewRun[] = [];
+  released: { id: number; nextRunAt: Date }[] = [];
+  running = new Set<number>();
+  failures = new Map<number, number>();
+
+  listSourceStates() {
+    return Promise.resolve(this.sources.map((s) => ({ name: s.name, active: s.active })));
+  }
+  releaseStaleRuns() {
+    return Promise.resolve([] as string[]);
+  }
+  findBusyDueSources(now: Date) {
+    return Promise.resolve(
+      this.sources
+        .filter((s) => s.active && s.nextRunAt && s.nextRunAt <= now && this.running.has(s.id))
+        .map((s) => ({ id: s.id, name: s.name, schedule: s.schedule })),
+    );
+  }
+  setNextRunAt(id: number, nextRunAt: Date) {
+    const source = this.sources.find((s) => s.id === id);
+    if (source) source.nextRunAt = nextRunAt;
+    return Promise.resolve();
+  }
+  claimDueSources(now: Date): Promise<DueSource[]> {
+    const due = this.sources.filter(
+      (s) => s.active && s.nextRunAt && s.nextRunAt <= now && !this.running.has(s.id),
+    );
+    for (const s of due) this.running.add(s.id);
+    return Promise.resolve(due.map((s) => ({ ...s, lastSuccessAt: null })));
+  }
+  releaseSource(id: number, nextRunAt: Date) {
+    this.running.delete(id);
+    this.released.push({ id, nextRunAt });
+    return Promise.resolve();
+  }
+  finishRun(_tx: DbClient, run: NewRun, nextRunAt: Date, maxFailures: number) {
+    this.finished.push(run);
+    this.running.delete(run.sourceId);
+    const source = this.sources.find((s) => s.id === run.sourceId)!;
+    const failures = run.status === 'ok' ? 0 : (this.failures.get(source.id) ?? 0) + 1;
+    this.failures.set(source.id, failures);
+    source.active = source.active && failures < maxFailures;
+    source.nextRunAt = source.active ? nextRunAt : null;
+    return Promise.resolve({ active: source.active, consecutiveFailures: failures });
+  }
   listRuns(sourceId: number, limit: number, after?: RunCursor) {
     const runs = [...(this.runs.get(sourceId) ?? [])]
       .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime() || b.id - a.id)
@@ -62,13 +124,61 @@ class FakeRepo {
 
 const NOW = new Date('2026-12-22T10:03:00Z');
 
-function setup() {
+/** Transactions do nothing in memory; the fake repo writes straight away. */
+const fakeDb = {
+  connect: () => Promise.resolve({ query: () => Promise.resolve({}), release: () => undefined }),
+} as unknown as Db;
+
+/** A plugin that answers the given results in turn (the last one repeats). */
+class ScriptedPlugin implements CollectorPlugin {
+  readonly type = 'website' as const;
+  calls = 0;
+  constructor(private readonly results: (FetchResult | Error)[]) {}
+  fetch() {
+    const result = this.results[Math.min(this.calls, this.results.length - 1)]!;
+    this.calls += 1;
+    return result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
+  }
+  health() {
+    return Promise.resolve('ok' as const);
+  }
+}
+
+const tender = (n: number) => ({
+  externalId: `2026_UKPWD_${n}`,
+  title: `Road work ${n}`,
+  organisation: 'PWD Uttarakhand',
+  closingAt: '30-Dec-2026 03:00 PM',
+  detailUrl: `https://uktenders.gov.in/t/${n}`,
+  documentUrls: [`https://uktenders.gov.in/t/${n}.pdf`],
+});
+
+function setup(plugins: CollectorPlugin[] = []) {
   const repo = new FakeRepo();
+  const queue = new FakeQueue();
+  const registry = new Registry();
+  const sleeps: number[] = [];
+  const sleep: Sleep = (ms, signal) => {
+    sleeps.push(ms);
+    return Promise.resolve(!signal.aborted);
+  };
   const service = new CollectorService({
+    db: fakeDb,
     repo: repo as unknown as CollectorRepository,
+    queue,
+    plugins: createPluginRegistry(plugins),
+    metrics: createCollectorMetrics(registry),
     now: () => NOW,
+    sleep,
   });
-  return { repo, service };
+  const metric = (name: string) => registry.getSingleMetricAsString(name);
+  return { repo, queue, service, sleeps, metric };
+}
+
+/** A due source in the fake repo. */
+async function dueSource(service: CollectorService, repo: FakeRepo) {
+  await service.createSource(input);
+  repo.sources[0]!.nextRunAt = new Date(NOW.getTime() - 1000);
 }
 
 const input = {
@@ -175,5 +285,161 @@ describe('CollectorService.listRuns', () => {
   it('cursor round-trips', () => {
     const r = run(42, 15);
     expect(decodeRunCursor(encodeRunCursor(r))).toEqual({ startedAt: r.startedAt, id: 42 });
+  });
+});
+
+describe('toRunStatus', () => {
+  it.each<[ResponseStatus, string]>([
+    ['ok', 'ok'],
+    ['layout_changed', 'layout_changed'],
+    ['blocked', 'blocked'],
+    ['captcha', 'blocked'],
+    ['js_required', 'blocked'],
+    ['rate_limited', 'failed'],
+    ['error', 'failed'],
+  ])('%s -> %s', (detail, status) => {
+    expect(toRunStatus(detail)).toBe(status);
+  });
+});
+
+describe('CollectorService.tick and runs', () => {
+  it('runs a due source, records the run and publishes tender.collected in the transaction', async () => {
+    const plugin = new ScriptedPlugin([{ status: 'ok', tenders: [tender(1), tender(2)] }]);
+    const { service, repo, queue, metric } = setup([plugin]);
+    await dueSource(service, repo);
+
+    await service.tick();
+    await service.idle();
+
+    expect(repo.finished).toEqual([
+      expect.objectContaining({ status: 'ok', detail: 'ok', retried: false, found: 2, new: 2 }),
+    ]);
+    expect(queue.published).toHaveLength(2);
+    expect(queue.published[0]).toEqual({
+      topic: 'tender.collected',
+      inTransaction: true,
+      payload: {
+        correlation_id: expect.any(String),
+        source_id: 1,
+        external_id: '2026_UKPWD_1',
+        title: 'Road work 1',
+        organisation: 'PWD Uttarakhand',
+        closing_at: '30-Dec-2026 03:00 PM',
+        detail_url: 'https://uktenders.gov.in/t/1',
+        document_urls: ['https://uktenders.gov.in/t/1.pdf'],
+        collected_at: '2026-12-22T10:03:00Z',
+      },
+    });
+    expect(repo.sources[0]?.nextRunAt).toEqual(new Date('2026-12-22T10:10:00Z'));
+    expect(await metric('nivida_collector_runs_total')).toContain(
+      'source="uktenders",status="ok"} 1',
+    );
+    expect(await metric('nivida_collector_tenders_found_total')).toContain('} 2');
+  });
+
+  it('does not run a source that is not due', async () => {
+    const plugin = new ScriptedPlugin([{ status: 'ok', tenders: [] }]);
+    const { service } = setup([plugin]);
+    await service.createSource(input);
+    await service.tick();
+    await service.idle();
+    expect(plugin.calls).toBe(0);
+  });
+
+  it('retries a temporary error once after 2 minutes', async () => {
+    const plugin = new ScriptedPlugin([
+      { status: 'error', tenders: [], error: 'timeout' },
+      { status: 'ok', tenders: [tender(1)] },
+    ]);
+    const { service, repo, sleeps } = setup([plugin]);
+    await dueSource(service, repo);
+    await service.tick();
+    await service.idle();
+    expect(sleeps).toEqual([RETRY_DELAY_MS]);
+    expect(plugin.calls).toBe(2);
+    expect(repo.finished[0]).toMatchObject({ status: 'ok', retried: true });
+  });
+
+  it('records a failed run after the one retry fails, and publishes nothing', async () => {
+    const plugin = new ScriptedPlugin([new Error('ECONNRESET')]);
+    const { service, repo, queue } = setup([plugin]);
+    await dueSource(service, repo);
+    await service.tick();
+    await service.idle();
+    expect(plugin.calls).toBe(2);
+    expect(repo.finished[0]).toMatchObject({
+      status: 'failed',
+      detail: 'error',
+      retried: true,
+      error: 'ECONNRESET',
+    });
+    expect(queue.published).toEqual([]);
+  });
+
+  it.each<[ResponseStatus, string]>([
+    ['blocked', 'blocked'],
+    ['captcha', 'blocked'],
+    ['layout_changed', 'layout_changed'],
+    ['rate_limited', 'failed'],
+  ])('does not retry %s; records status %s', async (detail, status) => {
+    const plugin = new ScriptedPlugin([{ status: detail, tenders: [], httpStatus: 403 }]);
+    const { service, repo, sleeps } = setup([plugin]);
+    await dueSource(service, repo);
+    await service.tick();
+    await service.idle();
+    expect(sleeps).toEqual([]);
+    expect(repo.finished[0]).toMatchObject({ status, detail, retried: false, httpStatus: 403 });
+  });
+
+  it('pauses the source after 5 failed runs in a row (circuit breaker)', async () => {
+    const plugin = new ScriptedPlugin([{ status: 'blocked', tenders: [] }]);
+    const { service, repo, metric } = setup([plugin]);
+    await dueSource(service, repo);
+    for (let run = 1; run <= MAX_CONSECUTIVE_FAILURES; run += 1) {
+      repo.sources[0]!.nextRunAt = new Date(NOW.getTime() - 1000);
+      await service.tick();
+      await service.idle();
+    }
+    expect(repo.sources[0]).toMatchObject({ active: false, nextRunAt: null });
+    expect(await metric('nivida_collector_source_paused')).toContain('source="uktenders"} 1');
+  });
+
+  it('skips a due source whose previous run is still going and moves next_run_at', async () => {
+    const { service, repo, metric } = setup([new ScriptedPlugin([{ status: 'ok', tenders: [] }])]);
+    await dueSource(service, repo);
+    repo.running.add(1);
+    await service.tick();
+    await service.idle();
+    expect(repo.finished).toEqual([]);
+    expect(repo.sources[0]?.nextRunAt).toEqual(new Date('2026-12-22T10:10:00Z'));
+    expect(await metric('nivida_collector_runs_skipped_total')).toContain('source="uktenders"} 1');
+  });
+
+  it('releases a source with no plugin for its type without counting a failure', async () => {
+    const { service, repo } = setup([]);
+    await dueSource(service, repo);
+    await service.tick();
+    await service.idle();
+    expect(repo.finished).toEqual([]);
+    expect(repo.released).toEqual([{ id: 1, nextRunAt: new Date('2026-12-22T10:10:00Z') }]);
+  });
+
+  it('after stop() a tick starts no run', async () => {
+    const plugin = new ScriptedPlugin([{ status: 'error', tenders: [] }]);
+    const { service, repo } = setup([plugin]);
+    await dueSource(service, repo);
+    await service.stop();
+    await service.tick();
+    await service.idle();
+    expect(plugin.calls).toBe(0);
+  });
+
+  it('admin pause and resume set nivida_collector_source_paused', async () => {
+    const { service, metric } = setup();
+    await service.createSource(input);
+    await service.setSourceStatus(1, 'paused');
+    expect(await metric('nivida_collector_source_paused')).toContain('source="uktenders"} 1');
+    await service.setSourceStatus(1, 'active');
+    expect(await metric('nivida_collector_source_paused')).toContain('source="uktenders"} 0');
   });
 });

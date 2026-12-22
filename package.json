@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "cheerio": "^1.2.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "cron-parser": "^5.11.0",
@@ -52,6 +53,7 @@
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-boundaries": "^7.4.5",
     "jest": "^30.5.2",
+    "nock": "^14.0.17",
     "prettier": "^3.10.3",
     "supertest": "^7.3.2",
     "testcontainers": "^12.2.3",

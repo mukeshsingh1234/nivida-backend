@@ -52,7 +52,12 @@ Example of a source configuration and the event it produces:
 ```
 source:  { "name": "Uttarakhand eProcurement", "type": "website",
             "base_url": "https\://uktenders.gov.in", "schedule": "*/10 * * * *",
-            "settings": { "list_selector": "#activeTenders tr", "pages": 3 } }
+            "settings": { "list_path": "/nicgep/app?page=FrontEndLatestActiveTenders&service=page",
+                          "table_selector": "#activeTenders", "row_selector": "tr",
+                          "fields": { "external_id": "td:nth-child(5)", "title": "td:nth-child(5) a",
+                                      "organisation": "td:nth-child(6)", "closing_at": "td:nth-child(3)",
+                                      "detail_url": "td:nth-child(5) a@href" },
+                          "next_page_selector": "a#linkNext@href", "pages": 3 } }
 
 ```
 ```
@@ -155,9 +160,47 @@ flowchart TD
 
 Pages that have not changed are not processed again. We do not rely on ETag or Last-Modified headers: most government portals do not send them, or send values that change on every request. Instead the collector removes the parts of the listing page that change on every load (timestamps, session IDs, CSRF tokens, visitor counters), takes a SHA-256 hash of each tender row, and compares it with the hash stored for that source. Only new or changed rows are published as tender.collected. Detail pages and documents are compared by their own hashes in the [processor](processor.md#amendment-flow).
 
+## Website Plugin Settings
+
+The website plugin (`plugins/website.ts`) reads a source's settings (config\_json):
+
+| Setting | Required | Meaning |
+| :---- | :---- | :---- |
+| list\_path | No (default /) | The tender list page: a path on base\_url, or a full URL |
+| table\_selector | Yes | CSS selector of the tender table. If it is not on the page, the response is not ok |
+| row\_selector | Yes | Rows inside the table. Rows without an external id or title (headers) are skipped |
+| fields.external\_id, fields.title, fields.organisation | Yes | Field selectors, relative to the row |
+| fields.closing\_at, fields.detail\_url, fields.document\_urls | No | Field selectors; document\_urls takes every match |
+| next\_page\_selector | No | Field selector of the next-page link, for example a#linkNext@href |
+| pages | No (default 1, at most 20) | How many list pages one run reads |
+
+A field selector is "css" (the element's text, spaces collapsed), "css@attr" (an attribute) or "@attr" (an attribute of the row). Links are made absolute against the page URL. A tender seen on two pages of one run is kept once.
+
+One run uses one browser-like session: browser user agent and headers, en-IN, cookies kept between pages, one request at a time with a random 2-6 second pause between pages, 30-second timeout. If any page is not ok, the whole run takes that page's status and publishes nothing; the next run tries again. Settings that do not match the table above make the run layout\_changed with the reason in collection\_runs.error, without a request.
+
+**Classifier rules** (`plugins/classifier.ts`), in this order: no response is error; HTTP 429 is rate\_limited (Retry-After is read); 5xx is error; 403 is blocked; HTTP 200 with the table is ok, even if the page also has a CAPTCHA login box, which many portals show on every page; otherwise the page text decides: "too many requests" is rate\_limited, a CAPTCHA input or image is captcha, "checking your browser" or "enable JavaScript" is js\_required, "access denied" is blocked; any other page is layout\_changed.
+
 ## Tables and Build Status
 
-sources and collection\_runs belong to this module (migration 005-collector-sources.sql); see the data model in [architecture.md](../architecture.md). Built so far: the tables and the admin source APIs (GET, POST, PATCH /admin/sources and GET /admin/sources/{id}/runs). Not built yet: the scheduler, the plugins, the classifier, change detection and the collector metrics.
+sources and collection\_runs belong to this module (migration 005-collector-sources.sql); see the data model in [architecture.md](../architecture.md).
+
+Built so far:
+
+* The admin source APIs (GET, POST, PATCH /admin/sources and GET /admin/sources/{id}/runs).
+* The scheduler and run lifecycle described in Collection Runs and Retries. server.ts starts the scheduler after the queue and stops it before the queue. Each tick: frees runs older than 30 minutes, skips due sources that are still running (moves next\_run\_at, counts nivida\_collector\_runs\_skipped\_total), then claims due sources with FOR UPDATE SKIP LOCKED and starts their runs in the background. A run retries once after 2 minutes only for the classifier result error (timeout, connection error, HTTP 5xx, or a plugin that throws). The run row, the source update and one tender.collected job per tender are written in one transaction. On shutdown a waiting retry is cut short and the run is recorded with what it has.
+* The plugin interface and registry (below), and the collector metrics runs, run duration, tenders found, last success, runs skipped and source paused.
+* The website plugin and the response classifier (Website Plugin Settings above), registered in server.ts. Tested on synthetic pages in tests/fixtures/collector/synthetic; tests on real saved portal pages (the Phase 2 exit criteria) are still to come. On 22 December 2026 the NIC (GePNIC) portals and CPPP did not return their tender lists to plain HTTP clients or to a headless browser from the development machine: the list URL answered "session expired" and the menu links had no targets. Those portals may need the BrowserCollector or a reviewed bypass.
+
+Rules the code adds to the design:
+
+* A source whose type has no registered plugin is released without a run and without a failure: a deploy gap is not the portal's fault.
+* Turning a source on again (PATCH status active) sets consecutive\_failures back to 0, so the circuit breaker starts again.
+* If an admin pauses a source while it runs, the run is still recorded and the source stays paused.
+* tender.collected.closing\_at is the text the portal shows; the processor parses it.
+* Until change detection is built, new\_count equals found\_count and every row found is published.
+* When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. No alert rule watches that gauge yet (open point for metrics-and-alerts.md).
+
+Not built yet: the api\_json and browser plugins, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the per-site request rate limit across runs, change detection, the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
 
 ## Plugin Interface (code)
 
