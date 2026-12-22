@@ -7,6 +7,7 @@ import { createApp, createMetricsApp } from './app';
 import { EnvError, loadEnv } from './config/env';
 import { createDb, pingDb } from './database/db';
 import { createAccountsModule } from './modules/accounts';
+import { createCollectorModule } from './modules/collector';
 import { createSmtpMailer } from './shared/email/mailer';
 import { createMetrics } from './shared/metrics/metrics';
 import { DbQueue } from './shared/queue/db-queue';
@@ -48,9 +49,15 @@ async function main(): Promise<void> {
     jwtSecret: env.JWT_SECRET,
     registry: metrics.registry,
   });
+  const collector = createCollectorModule(db, { jwtSecret: env.JWT_SECRET });
 
   const apiHttp = createServer(
-    createApp({ env, metrics, checkDb: () => pingDb(db), apiRouters: [accounts.router] }),
+    createApp({
+      env,
+      metrics,
+      checkDb: () => pingDb(db),
+      apiRouters: [accounts.router, collector.router],
+    }),
   );
   const metricsHttp = createServer(createMetricsApp(metrics));
 

@@ -9,7 +9,7 @@ This document describes how the Nivida backend is built inside: architecture sty
 | Item | Choice |
 | :---- | :---- |
 | Language | TypeScript 5 (strict) on Node.js 22 |
-| Web API | Express 5 \+ zod, served by Node.js, with neverthrow, jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv and prom-client |
+| Web API | Express 5 \+ zod, served by Node.js, with neverthrow, jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client and cron-parser (source schedules) |
 | Database | PostgreSQL 16 \+ pgvector through node-postgres (pg); plain SQL in repositories; numbered SQL migration files. PostgreSQL is used instead of MySQL because vector search needs pgvector |
 | Queue | In-process queue behind a Queue interface, persisted in a PostgreSQL table (queue\_jobs). Redis Streams (consumer groups) can replace it later without changing the modules |
 | Documents | S3-compatible object storage (MinIO in development) |

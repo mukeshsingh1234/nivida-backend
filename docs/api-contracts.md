@@ -322,16 +322,21 @@ All admin routes need role \= admin. A normal user gets 403 FORBIDDEN on every o
 
 ```
 GET /admin/sources   200
-{ "items": [ { "id": 3, "name": "uktenders", "base_url": "https\://uktenders.gov.in",
-               "schedule": "0 */2 * * *", "status": "active", "last_success_at": "2026-12-18T06:00:04Z",
+{ "items": [ { "id": 3, "name": "uktenders", "type": "website", "base_url": "https\://uktenders.gov.in",
+               "schedule": "0 */2 * * *", "settings": { "list_selector": "#activeTenders tr", "pages": 3 },
+               "status": "active", "next_run_at": "2026-12-18T08:00:00Z",
+               "last_success_at": "2026-12-18T06:00:04Z",
                "last_run": { "status": "ok", "found": 41, "new": 6 } } ] }
+last_run and last_success_at are null before the first run; next_run_at is null while paused.
 
 POST /admin/sources
-{ "name": "cppp", "base_url": "https\://eprocure.gov.in", "adapter": "cppp", "schedule": "30 */3 * * *" }
+{ "name": "cppp", "type": "website", "base_url": "https\://eprocure.gov.in",
+  "schedule": "30 */3 * * *", "settings": { "list_selector": "table.list tr" } }
+type: website | api_json    settings: optional object, default {}    schedule: 5-field cron, UTC
 201 Created -> same shape as one item above, status "active"
 
 PATCH /admin/sources/3   { "status": "paused" }       status: active | paused
-200 OK -> updated source
+200 OK -> updated source (turning a source on again sets next_run_at to its next scheduled time)
 
 Errors
 403 FORBIDDEN
@@ -343,11 +348,18 @@ Errors
 ### GET /admin/sources/{id}/runs
 
 ```
+GET /admin/sources/3/runs?limit=20&cursor=<next_cursor>     newest first
 200 OK
 { "items": [ { "id": 7781, "started_at": "2026-12-18T06:00:00Z", "finished_at": "2026-12-18T06:00:04Z",
-               "status": "ok", "found": 41, "new": 6, "error": null } ],
+               "status": "ok", "detail": "ok", "found": 41, "new": 6, "error": null } ],
   "next_cursor": "..." }
 status: ok | failed | blocked | layout_changed
+detail: the classifier result (ok, rate_limited, js_required, blocked, captcha, layout_changed, error)
+        or null; status is what it maps to (see collector.md, Handling Bot Detection)
+
+Errors
+403 FORBIDDEN
+404 NOT_FOUND           (unknown source)
 ```
 
 ### Dead jobs
