@@ -48,14 +48,14 @@ Before starting a task, read `backend-lld.md` and the module document of the mod
 - S3-compatible object storage (SeaweedFS locally) through @aws-sdk/client-s3
 - Claude (default claude-haiku-5-5) through @anthropic-ai/sdk, behind `LlmClient` in `src/shared/ai`
 - jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client, cron-parser (source schedules)
-- Collection: cheerio, Playwright; PDFs: pdfjs-dist; ZIPs: yauzl; OCR: PaddleOCR (how it runs, ONNX in Node or a Python service, is still open; ask before adding it)
+- Collection: cheerio, Playwright; PDFs: pdfjs-dist; ZIPs: yauzl; OCR: PaddleOCR as a small Python service in `ocr-service/`, behind `OcrClient` in `src/shared/ai`
 - Jest + ts-jest, Supertest, Testcontainers, nock; ESLint; GitHub Actions
 
 Use only the dependencies listed above. Ask before adding a new one.
 
 ## Architecture in one paragraph
 
-A **modular monolith**: one Node.js process (`src/server.ts`, which uses the apps built in `src/app.ts`) runs the Express server, the scheduler and the queue dispatcher. Business code is split into five modules under `src/modules/`: `collector`, `processor`, `matcher`, `notifier`, `accounts`. Each module has the same four layers: **router → middleware → service → repository**. Modules are separated well enough that any of them can later become its own service.
+A **modular monolith**: one Node.js process (`src/server.ts`, which uses the apps built in `src/app.ts`) runs the Express server, the scheduler and the queue dispatcher. Business code is split into five modules under `src/modules/`: `collector`, `processor`, `matcher`, `notifier`, `accounts`. A small sixth one, `admin`, has no tables: it serves the admin pages that look across modules. Each module has the same four layers: **router → middleware → service → repository**. Modules are separated well enough that any of them can later become its own service.
 
 ## Rules that must not be broken
 

@@ -14,6 +14,9 @@ const envSchema = z.object({
     .regex(/^postgres(ql)?:\/\//, 'must be a postgres:// connection URL'),
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   FRONTEND_ORIGIN: z.url({ error: 'must be the URL of the frontend, e.g. http://localhost:3000' }),
+  API_PUBLIC_URL: z
+    .url({ error: 'must be the URL of this API, e.g. http://localhost:4000' })
+    .default('http://localhost:4000'),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   JSON_BODY_LIMIT: z
     .string()
@@ -39,6 +42,11 @@ const envSchema = z.object({
   S3_ACCESS_KEY_ID: z.string({ error: 'is required' }).min(1, 'is required'),
   S3_SECRET_ACCESS_KEY: z.string({ error: 'is required' }).min(1, 'is required'),
   S3_ENCRYPTION: z.enum(['AES256', 'none'], { error: 'must be AES256 or none' }).default('AES256'),
+  // Empty or missing: scanned pages are not read.
+  OCR_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url({ error: 'must be the URL of the OCR service, e.g. http://localhost:8868' }).optional(),
+  ),
   // Empty or missing: the AI stage is switched off.
   ANTHROPIC_API_KEY: z
     .string()

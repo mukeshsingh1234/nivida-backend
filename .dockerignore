@@ -7,4 +7,5 @@ coverage
 .env.*
 docs
 tests
+ocr-service
 *.log

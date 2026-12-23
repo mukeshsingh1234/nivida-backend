@@ -9,6 +9,7 @@ export const TOPICS = [
   'tender.collected',
   'tender.created',
   'tender.amended',
+  'profile.saved',
   'match.found',
   'feedback.received',
   'notification.failed',

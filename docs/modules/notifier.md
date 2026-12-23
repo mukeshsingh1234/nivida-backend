@@ -42,6 +42,16 @@ classDiagram
 | Reliability | Retries with exponential back-off, fallback channel and dead letter queue - see Alert Retry Mechanism |
 | Delivery log | Every message is stored in notifications with status: queued, sent, delivered, failed |
 
+## What is built now
+
+* match.found sends a new-tender email on every enabled email channel, with the match reasons, two signed feedback links and the unsubscribe link. /u/{token} works for the page and for the one-click header.
+* An alert is skipped when the tender is no longer open or its closing date has passed, and when the user turned the channel off while the alert waited.
+* Retries are those of the queue (30 seconds, 2 minutes, 10 minutes, 1 hour; 5 attempts), not a separate retry worker, so notifications has no next\_retry\_at. After the last attempt, or a permanent error, the job is dead and an admin can replay it from Failed jobs.
+* A mail server answer of 5xx is permanent. A failed login of our own to the mail server (EAUTH) is temporary: it says nothing about the user's address.
+* If the process stops while an email is being sent, nobody knows whether it arrived. The alert becomes dead instead of being sent twice; replaying the job sends it again.
+
+Not built yet: WhatsApp (needs a provider and approved templates), tender.amended alerts (the amendment flow does not exist yet), the fallback channel, disabling a channel after a permanent error, provider webhooks (so sent never becomes delivered) and the daily digest. The sections below describe the full design.
+
 ## Unsubscribe
 
 Every alert we send, on every channel, gives the user an easy way to stop getting alerts. If stopping is hard, people press "Report spam" instead, and that is far worse for us. Gmail and other providers watch the share of mail that users mark as spam; above roughly 0.3 percent they start putting all mail from our domain in spam, including the OTP login emails, so nobody can sign in. On WhatsApp, users who block or report us lower our number's quality rating, and Meta can limit or switch off the number. An unsubscribe that works in one click costs us one user's alerts; a spam report can cost us the whole channel.

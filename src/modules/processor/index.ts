@@ -3,6 +3,7 @@ import type { Registry } from 'prom-client';
 import type { Db } from '../../database/db';
 import type { Queue } from '../../shared/queue/queue';
 import type { LlmClient } from '../../shared/ai/llm.client';
+import type { OcrClient } from '../../shared/ai/ocr.client';
 import type { SiteLimiter } from '../../shared/http/site-limiter';
 import type { ObjectStore } from '../../shared/storage/object-store';
 import { createProcessorMetrics } from './processor.metrics';
@@ -12,7 +13,7 @@ import { createDocumentFetcher } from './stages/download-documents';
 import type { DocumentFetcherDeps } from './stages/download-documents';
 import { createTextExtractor } from './stages/extract-text';
 
-export type { ProcessorService } from './processor.service';
+export type { ProcessorService, TenderDetail, TenderView } from './processor.service';
 
 export type ProcessorModuleDeps = {
   queue: Queue;
@@ -22,6 +23,8 @@ export type ProcessorModuleDeps = {
   siteLimiter: SiteLimiter;
   /** Not given when the AI is switched off (no API key). */
   llm?: LlmClient;
+  /** Without it scanned pages have no text. */
+  ocr?: OcrClient;
 } & Pick<DocumentFetcherDeps, 'allowAddress'>;
 export type ProcessorModule = { service: ProcessorService };
 
@@ -30,8 +33,9 @@ export function createProcessorModule(db: Db, deps: ProcessorModuleDeps): Proces
   const service = new ProcessorService({
     db,
     repo: new ProcessorRepository(db),
+    queue: deps.queue,
     metrics: createProcessorMetrics(deps.registry),
-    extractText: createTextExtractor(deps.store),
+    extractText: createTextExtractor(deps.store, deps.ocr),
     ...(deps.llm ? { llm: deps.llm } : {}),
     fetchDocument: createDocumentFetcher({
       limiter: deps.siteLimiter,

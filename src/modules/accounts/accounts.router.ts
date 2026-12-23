@@ -7,18 +7,22 @@ import { validate } from '../../shared/middleware/validate-request';
 import { SESSION_TTL_SECONDS } from '../../shared/utils/session-token';
 import { toIsoUtc } from '../../shared/utils/time';
 import {
+  addChannelSchema,
   channelIdParamsSchema,
   otpRequestSchema,
   otpVerifySchema,
   updateChannelSchema,
   updateMeSchema,
+  verifyChannelSchema,
 } from './accounts.schemas';
 import type {
+  AddChannelInput,
   ChannelIdParams,
   OtpRequestInput,
   OtpVerifyInput,
   UpdateChannelInput,
   UpdateMeInput,
+  VerifyChannelInput,
 } from './accounts.schemas';
 import type { AccountsService, AlertChannel, User } from './accounts.service';
 
@@ -138,6 +142,48 @@ export function createAccountsRouter({
     const result = await service.listChannels(userId(res));
     result.match((channels) => res.json({ items: channels.map(channelBody) }), next);
   });
+
+  router.post(
+    '/me/channels',
+    auth,
+    validate({ body: addChannelSchema }),
+    createRateLimit({
+      windowMs: HOUR_MS,
+      limit: 5,
+      message: OTP_RATE_MESSAGE,
+      key: (req) => String(req.res ? userId(req.res) : 0),
+    }),
+    async (req, res, next) => {
+      const result = await service.addChannel(userId(res), req.body as AddChannelInput);
+      result.match(
+        ({ id, type, verified, enabled }) => res.status(201).json({ id, type, verified, enabled }),
+        next,
+      );
+    },
+  );
+
+  router.post(
+    '/me/channels/:id/verify',
+    auth,
+    validate({ params: channelIdParamsSchema, body: verifyChannelSchema }),
+    async (req, res, next) => {
+      const { id } = req.params as unknown as ChannelIdParams;
+      const { code } = req.body as VerifyChannelInput;
+      const result = await service.verifyChannel(userId(res), id, code);
+      result.match(({ verified, enabled }) => res.json({ id, verified, enabled }), next);
+    },
+  );
+
+  router.delete(
+    '/me/channels/:id',
+    auth,
+    validate({ params: channelIdParamsSchema }),
+    async (req, res, next) => {
+      const { id } = req.params as unknown as ChannelIdParams;
+      const result = await service.removeChannel(userId(res), id);
+      result.match(() => res.status(204).end(), next);
+    },
+  );
 
   router.patch(
     '/me/channels/:id',

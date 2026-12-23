@@ -20,7 +20,7 @@ users, alert\_channels and the OTP codes table belong to this module. Other modu
 | Table | Migration | Notes |
 | :---- | :---- | :---- |
 | users, otp\_codes | 003-accounts.sql | |
-| alert\_channels | 004-alert-channels.sql | Enums channel\_type (email, whatsapp) and unsubscribe\_via (link, list\_header, whatsapp\_stop, spam\_complaint, settings). unique (user\_id, type). Checks: unsubscribed\_at and unsubscribed\_via are set together or not at all; a channel can be enabled only when verified. Deleted with its user |
+| alert\_channels | 004-alert-channels.sql, 011-channel-codes.sql (code\_hash, code\_expires\_at, code\_failed\_attempts) | Enums channel\_type (email, whatsapp) and unsubscribe\_via (link, list\_header, whatsapp\_stop, spam\_complaint, settings). unique (user\_id, type). Checks: unsubscribed\_at and unsubscribed\_via are set together or not at all; a channel can be enabled only when verified. Deleted with its user |
 
 ## Public Service (for other modules)
 
@@ -30,7 +30,9 @@ users, alert\_channels and the OTP codes table belong to this module. Other modu
 | listChannels(userId) | The user's channels with unsubscribed\_at and unsubscribed\_via (null while on) |
 | setChannelEnabled(userId, channelId, enabled) | PATCH /me/channels/{id}. Off goes through unsubscribeChannel(id, settings); on clears the unsubscribe state and needs a verified channel. Another user's channel is NOT\_FOUND |
 
-Build status: GET and PATCH /me/channels and unsubscribeChannel are built. POST /me/channels, POST /me/channels/{id}/verify and DELETE /me/channels/{id} are not built yet. /u/{token} is built with the notifier, which also counts nivida\_unsubscribes\_total and asks for a fresh WhatsApp opt-in before a WhatsApp channel is turned on again (see [Unsubscribe](notifier.md#unsubscribe)).
+| addChannel, verifyChannel, removeChannel | POST /me/channels, POST /me/channels/{id}/verify, DELETE /me/channels/{id}. The code is stored as a bcrypt hash, works for 10 minutes and stops after 5 wrong tries. Adding an unverified type again replaces the address and sends a new code |
+
+Build status: every /me/channels route is built. A WhatsApp channel is refused with a field message until a WhatsApp provider is set up. /u/{token} is in the notifier module, which uses findChannel, listChannels and unsubscribeChannel; unsubscribeChannel counts nivida\_unsubscribes\_total once per channel turned off. A fresh WhatsApp opt-in before a WhatsApp channel is turned on again comes with WhatsApp (see [Unsubscribe](notifier.md#unsubscribe)).
 
 ## Related
 

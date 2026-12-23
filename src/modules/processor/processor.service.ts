@@ -3,7 +3,7 @@ import type { Db, DbClient } from '../../database/db';
 import type { LlmClient } from '../../shared/ai/llm.client';
 import { MAX_ATTEMPTS } from '../../shared/queue/backoff';
 import { JobError } from '../../shared/queue/queue';
-import type { Job } from '../../shared/queue/queue';
+import type { Job, JobPayload, Queue } from '../../shared/queue/queue';
 import { logger } from '../../shared/utils/logger';
 import { err, ok } from '../../shared/utils/result';
 import type { Result } from '../../shared/utils/result';
@@ -17,10 +17,14 @@ import type { TextExtractor } from './stages/extract-text';
 import { normalize } from './stages/normalize';
 import { InvalidTransition, nextStatus } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
+import type { TenderDetail, TenderView } from './tender-view';
+
+export type { TenderDetail, TenderView } from './tender-view';
 
 export type ProcessorServiceDeps = {
   db: Db;
   repo: ProcessorRepository;
+  queue: Queue;
   metrics: ProcessorMetrics;
   fetchDocument: DocumentFetcher;
   extractText: TextExtractor;
@@ -100,7 +104,54 @@ export class ProcessorService {
     const downloaded = await this.downloadDocuments(id, job.attempt, startedAt);
     if (downloaded.isErr()) return downloaded;
     const read = await this.extractTexts(id, startedAt);
-    return read.isErr() ? read : this.readWithAi(id, startedAt);
+    if (read.isErr()) return read;
+    const understood = await this.readWithAi(id, startedAt);
+    return understood.isErr() ? understood : this.finishPipeline(id, job.payload.correlation_id);
+  }
+
+  /**
+   * Last stage: opens the tender and tells the matcher, in one transaction. A tender the AI has
+   * not read stays received. Safe to run twice: an open tender is not published again.
+   */
+  private async finishPipeline(
+    id: number,
+    correlationId: JobPayload['correlation_id'],
+  ): Promise<Result<void, JobError>> {
+    return withTransaction<void, JobError>(this.deps.db, async (tx) => {
+      const status = await this.deps.repo.lockReadTender(tx, id);
+      if (status !== 'received') return ok(undefined);
+      const opened = await this.changeStatus(tx, { id, status }, 'pipeline_finished');
+      if (opened.isErr()) return err(JobError.retryable(opened.error.message));
+      await this.deps.queue.publish(
+        'tender.created',
+        { correlation_id: correlationId, tender_id: id, version_no: 1 },
+        tx,
+      );
+      return ok(undefined);
+    });
+  }
+
+  /** At start-up: opens tenders whose pipeline stopped after the AI stage. */
+  async openReadTenders(): Promise<void> {
+    for (const id of await this.deps.repo.listReadButReceived()) {
+      const opened = await this.finishPipeline(id, `reopen-${id}`);
+      if (opened.isErr()) logger.warn('tender could not be opened', { tender_id: id });
+    }
+  }
+
+  /** Public service: tenders for lists and matching. Unknown and unfinished ones are left out. */
+  findTenders(ids: number[]): Promise<TenderView[]> {
+    return ids.length === 0 ? Promise.resolve([]) : this.deps.repo.findViews(ids);
+  }
+
+  /** Public service: tenders one can still bid on, by id, after this id. */
+  listOpenTenders(afterId: number, limit: number): Promise<TenderView[]> {
+    return this.deps.repo.listOpenViews(afterId, limit);
+  }
+
+  /** Public service: everything the tender page shows. */
+  findTender(id: number): Promise<TenderDetail | undefined> {
+    return this.deps.repo.findDetail(id);
   }
 
   /**
@@ -176,6 +227,7 @@ export class ProcessorService {
         document_id: id,
         pages: extracted.pages,
         pages_without_text: extracted.pagesWithoutText,
+        pages_from_ocr: extracted.pagesFromOcr,
         incomplete: extracted.incomplete,
       });
     }

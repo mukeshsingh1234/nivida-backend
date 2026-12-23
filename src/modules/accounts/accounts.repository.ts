@@ -188,6 +188,19 @@ export class AccountsRepository {
     return rows.map(toChannel);
   }
 
+  async findChannel(channelId: number): Promise<AlertChannel | undefined> {
+    const { rows } = await this.db.query<ChannelRow>(
+      `SELECT ${CHANNEL_COLUMNS} FROM alert_channels WHERE id = $1`,
+      [channelId],
+    );
+    return rows[0] ? toChannel(rows[0]) : undefined;
+  }
+
+  async countUsers(): Promise<number> {
+    const { rows } = await this.db.query<{ n: string }>('SELECT count(*) AS n FROM users');
+    return Number(rows[0]!.n);
+  }
+
   /** The channel only if it belongs to the user, so nobody can reach another user's channel. */
   async findUserChannel(userId: number, channelId: number): Promise<AlertChannel | undefined> {
     const { rows } = await this.db.query<ChannelRow>(
@@ -195,6 +208,82 @@ export class AccountsRepository {
       [channelId, userId],
     );
     return rows[0] ? toChannel(rows[0]) : undefined;
+  }
+
+  /**
+   * Adds an unverified channel with its code. An unverified channel of the same type is replaced,
+   * which is also how a user gets a new code. Undefined when a verified one exists.
+   */
+  async addChannel(
+    userId: number,
+    type: AlertChannel['type'],
+    address: string,
+    codeHash: string,
+    codeExpiresAt: Date,
+  ): Promise<AlertChannel | undefined> {
+    const { rows } = await this.db.query<ChannelRow>(
+      `INSERT INTO alert_channels (user_id, type, address, code_hash, code_expires_at)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (user_id, type) DO UPDATE
+       SET address = excluded.address, code_hash = excluded.code_hash,
+           code_expires_at = excluded.code_expires_at, code_failed_attempts = 0, updated_at = now()
+       WHERE NOT alert_channels.verified
+       RETURNING ${CHANNEL_COLUMNS}`,
+      [userId, type, address, codeHash, codeExpiresAt],
+    );
+    return rows[0] ? toChannel(rows[0]) : undefined;
+  }
+
+  /** The code of an unverified channel, locked until the transaction ends. */
+  async findChannelCode(
+    tx: DbClient,
+    channelId: number,
+  ): Promise<{ codeHash: string; expiresAt: Date; failedAttempts: number } | undefined> {
+    const { rows } = await tx.query<{
+      code_hash: string;
+      code_expires_at: Date;
+      code_failed_attempts: number;
+    }>(
+      `SELECT code_hash, code_expires_at, code_failed_attempts FROM alert_channels
+       WHERE id = $1 AND code_hash IS NOT NULL FOR UPDATE`,
+      [channelId],
+    );
+    const row = rows[0];
+    return row
+      ? {
+          codeHash: row.code_hash,
+          expiresAt: row.code_expires_at,
+          failedAttempts: row.code_failed_attempts,
+        }
+      : undefined;
+  }
+
+  async countWrongCode(tx: DbClient, channelId: number): Promise<void> {
+    await tx.query(
+      'UPDATE alert_channels SET code_failed_attempts = code_failed_attempts + 1 WHERE id = $1',
+      [channelId],
+    );
+  }
+
+  /** Verified channels start turned on. */
+  async verifyChannel(tx: DbClient, channelId: number): Promise<AlertChannel | undefined> {
+    const { rows } = await tx.query<ChannelRow>(
+      `UPDATE alert_channels
+       SET verified = true, enabled = true, unsubscribed_at = NULL, unsubscribed_via = NULL,
+           code_hash = NULL, code_expires_at = NULL, code_failed_attempts = 0, updated_at = now()
+       WHERE id = $1
+       RETURNING ${CHANNEL_COLUMNS}`,
+      [channelId],
+    );
+    return rows[0] ? toChannel(rows[0]) : undefined;
+  }
+
+  async deleteChannel(userId: number, channelId: number): Promise<boolean> {
+    const { rowCount } = await this.db.query(
+      'DELETE FROM alert_channels WHERE id = $1 AND user_id = $2',
+      [channelId, userId],
+    );
+    return (rowCount ?? 0) > 0;
   }
 
   /**
