@@ -6,6 +6,10 @@ const valid = {
   JWT_SECRET: 'unit-test-secret-that-is-at-least-32-chars',
   SMTP_HOST: 'localhost',
   MAIL_FROM: 'Nivida <no-reply@nivida.local>',
+  S3_ENDPOINT: 'http://localhost:9000',
+  S3_BUCKET: 'nivida-documents',
+  S3_ACCESS_KEY_ID: 'unit-test',
+  S3_SECRET_ACCESS_KEY: 'unit-test-secret',
 };
 
 function problemsOf(source: Record<string, string | undefined>): string[] {
@@ -30,6 +34,8 @@ describe('parseEnv', () => {
       JSON_BODY_LIMIT: '100kb',
       SMTP_PORT: 1025,
       SMTP_SECURE: false,
+      S3_REGION: 'us-east-1',
+      S3_ENCRYPTION: 'AES256',
       QUEUE_POLL_INTERVAL_MS: 2000,
       QUEUE_CONCURRENCY: 5,
       APP_VERSION: '0.0.0-dev',
@@ -55,6 +61,8 @@ describe('parseEnv', () => {
         expect.stringMatching(/^JWT_SECRET: /),
         expect.stringMatching(/^SMTP_HOST: /),
         expect.stringMatching(/^MAIL_FROM: /),
+        expect.stringMatching(/^S3_ENDPOINT: /),
+        expect.stringMatching(/^S3_BUCKET: /),
       ]),
     );
   });

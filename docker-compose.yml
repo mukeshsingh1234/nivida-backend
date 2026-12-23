@@ -51,6 +51,11 @@ services:
       DATABASE_URL: postgres://nivida:nivida@postgres:5432/nivida
       FRONTEND_ORIGIN: http://localhost:3000
       LOG_LEVEL: info
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: nivida-documents
+      S3_ACCESS_KEY_ID: nivida
+      S3_SECRET_ACCESS_KEY: nivida-dev-secret
+      S3_ENCRYPTION: none
     ports:
       - '4000:4000'
       - '127.0.0.1:9100:9100'

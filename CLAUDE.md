@@ -45,9 +45,9 @@ Before starting a task, read `backend-lld.md` and the module document of the mod
 - Express 5, zod for validation, neverthrow for `Result` values
 - PostgreSQL 16 + pgvector via node-postgres (`pg`); plain SQL, numbered migration files
 - In-process queue behind a `Queue` interface, persisted in the `queue_jobs` table (`DbQueue`); Redis can replace it later
-- S3-compatible object storage (MinIO locally)
+- S3-compatible object storage (MinIO locally) through @aws-sdk/client-s3
 - jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client, cron-parser (source schedules)
-- Collection: cheerio, Playwright; PDFs: pdfjs-dist; OCR: PaddleOCR (how it runs, ONNX in Node or a Python service, is still open; ask before adding it)
+- Collection: cheerio, Playwright; PDFs: pdfjs-dist; ZIPs: yauzl; OCR: PaddleOCR (how it runs, ONNX in Node or a Python service, is still open; ask before adding it)
 - Jest + ts-jest, Supertest, Testcontainers, nock; ESLint; GitHub Actions
 
 Use only the dependencies listed above. Ask before adding a new one.

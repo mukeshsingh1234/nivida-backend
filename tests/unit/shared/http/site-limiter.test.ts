@@ -1,8 +1,4 @@
-import {
-  MAX_HOLD_MS,
-  RECOVER_AFTER,
-  SiteLimiter,
-} from '../../../../../src/modules/collector/plugins/site-limiter';
+import { MAX_HOLD_MS, RECOVER_AFTER, SiteLimiter } from '../../../../src/shared/http/site-limiter';
 
 const A = 'https://a.example.in/list';
 const B = 'https://b.example.in/list';
@@ -141,5 +137,41 @@ describe('SiteLimiter', () => {
       sent: false,
       reason: 'stopped',
     });
+  });
+});
+
+describe('SiteLimiter maxWaitMs', () => {
+  const url = 'https://portal.example.in/a';
+
+  it('gives up when an earlier request takes too long, and keeps the order for the next one', async () => {
+    let clock = 0;
+    const limiter = new SiteLimiter({
+      now: () => clock,
+      sleep: (ms) => {
+        clock += ms;
+        return Promise.resolve();
+      },
+    });
+    let finish!: () => void;
+    const events: string[] = [];
+    const first = limiter.run(url, () => new Promise<void>((resolve) => (finish = resolve)));
+    const second = await limiter.run(url, () => Promise.resolve(), { maxWaitMs: 20 });
+    expect(second).toEqual({ sent: false, reason: 'busy' });
+
+    const third = limiter.run(url, () => {
+      events.push('third');
+      return Promise.resolve();
+    });
+    events.push('first done');
+    finish();
+    await Promise.all([first, third]);
+    expect(events).toEqual(['first done', 'third']);
+  });
+
+  it('does not start a wait that is longer than allowed', async () => {
+    const limiter = new SiteLimiter({ now: () => 0 });
+    limiter.rateLimited(url, 30_000);
+    const result = await limiter.run(url, () => Promise.resolve(), { maxWaitMs: 1_000 });
+    expect(result).toEqual({ sent: false, reason: 'busy' });
   });
 });

@@ -20,7 +20,9 @@ export type SlotResult<T> =
   | { sent: true; value: T }
   /** No request was made: the site is on hold for retryAfterMs, or the limiter was stopped. */
   | { sent: false; reason: 'on_hold'; retryAfterMs: number }
-  | { sent: false; reason: 'stopped' };
+  | { sent: false; reason: 'stopped' }
+  /** The turn did not come within maxWaitMs. */
+  | { sent: false; reason: 'busy' };
 
 export type SiteLimiterOptions = {
   now?: () => number;
@@ -56,6 +58,23 @@ const defaultSleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', done, { once: true });
   });
 
+/** False when the promise is still open after ms. */
+async function endsWithin(promise: Promise<void>, ms: number): Promise<boolean> {
+  if (ms === Infinity) {
+    await promise;
+    return true;
+  }
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([promise.then(() => true), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class SiteLimiter {
   private readonly sites = new Map<string, Site>();
   private readonly stopController = new AbortController();
@@ -69,15 +88,26 @@ export class SiteLimiter {
     this.random = options.random ?? Math.random;
   }
 
-  /** Runs one request to the site of url when it is this request's turn. */
-  async run<T>(url: string, request: () => Promise<T>): Promise<SlotResult<T>> {
+  /**
+   * Runs one request to the site of url when it is this request's turn. With maxWaitMs it gives up
+   * when the turn does not come in time; without it, it waits as long as needed.
+   */
+  async run<T>(
+    url: string,
+    request: () => Promise<T>,
+    { maxWaitMs = Infinity }: { maxWaitMs?: number } = {},
+  ): Promise<SlotResult<T>> {
+    const deadline = this.now() + maxWaitMs;
     const site = this.site(url);
     const previous = site.tail;
     let release!: () => void;
     site.tail = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await previous;
+    if (!(await endsWithin(previous, maxWaitMs))) {
+      void previous.then(release); // the next request still waits for the ones before us
+      return { sent: false, reason: 'busy' };
+    }
     try {
       // Checked again after every wait: a rate limit may have been reported meanwhile.
       for (;;) {
@@ -87,6 +117,7 @@ export class SiteLimiter {
         if (hold > MAX_HOLD_WAIT_MS) return { sent: false, reason: 'on_hold', retryAfterMs: hold };
         const wait = Math.max(hold, site.nextAt - now);
         if (wait <= 0) break;
+        if (now + wait > deadline) return { sent: false, reason: 'busy' };
         await this.sleep(wait, this.stopController.signal);
       }
       try {

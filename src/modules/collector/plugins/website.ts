@@ -2,9 +2,9 @@ import { load } from 'cheerio';
 import type { CheerioAPI } from 'cheerio';
 import { z } from 'zod';
 
+import { SiteLimiter } from '../../../shared/http/site-limiter';
 import { HttpSession } from './http';
 import type { CollectorPlugin, FetchResult, HealthStatus, PluginSource, RawTender } from './plugin';
-import { SiteLimiter } from './site-limiter';
 import { absoluteUrl, invalidSettings, requestSite } from './site-request';
 
 /**
