@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { deflateRawSync } from 'node:zlib';
 
 /** RC4, which Node no longer offers; only to make an old-style encrypted PDF for the tests. */
 function rc4(key: Buffer, data: Buffer): Buffer {
@@ -44,6 +45,29 @@ export function makePdf(password?: string): Buffer {
     );
     trailer = `/Size ${objects.length + 1} /Root 1 0 R /Encrypt 4 0 R /ID [<${id.toString('hex')}> <${id.toString('hex')}>]`;
   }
+  return buildPdf(objects, trailer);
+}
+
+/** A PDF with one page per string; an empty string gives a page without text, like a scan. */
+export function makeTextPdf(pages: string[]): Buffer {
+  const kids = pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  pages.forEach((text, index) => {
+    const lines = text.split('\n').map((line) => `(${line}) Tj 0 -20 Td`);
+    const stream = text ? `BT /F1 12 Tf 20 180 Td ${lines.join(' ')} ET` : '';
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 200] /Contents ${5 + index * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    );
+  });
+  return buildPdf(objects, `/Size ${objects.length + 1} /Root 1 0 R`);
+}
+
+function buildPdf(objects: string[], trailer: string): Buffer {
   let pdf = '%PDF-1.4\n';
   const offsets = objects.map((object, index) => {
     const at = pdf.length;
@@ -57,26 +81,37 @@ export function makePdf(password?: string): Buffer {
   return Buffer.from(pdf, 'latin1');
 }
 
-/** A ZIP of empty files. Encrypted ones have the flag and the 12-byte encryption header. */
-export function makeZip(names: string[], { encrypted = false } = {}): Buffer {
+/** A ZIP of empty files, or of the given contents. Encrypted ones have the flag and the 12-byte encryption header. */
+export function makeZip(
+  files: string[] | Record<string, Buffer>,
+  { encrypted = false } = {},
+): Buffer {
+  const entries = Array.isArray(files)
+    ? files.map((name) => [name, Buffer.alloc(0)] as const)
+    : Object.entries(files);
   const flags = encrypted ? 1 : 0;
-  const data = Buffer.alloc(encrypted ? 12 : 0);
   const locals: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;
-  for (const name of names) {
+  for (const [name, content] of entries) {
+    const packed = content.length > 0;
+    const data = packed ? deflateRawSync(content) : Buffer.alloc(encrypted ? 12 : 0);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(flags, 6);
+    local.writeUInt16LE(packed ? 8 : 0, 8);
     local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(content.length, 22);
     local.writeUInt16LE(name.length, 26);
     const entry = Buffer.alloc(46);
     entry.writeUInt32LE(0x02014b50, 0);
     entry.writeUInt16LE(20, 4);
     entry.writeUInt16LE(20, 6);
     entry.writeUInt16LE(flags, 8);
+    entry.writeUInt16LE(packed ? 8 : 0, 10);
     entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt32LE(content.length, 24);
     entry.writeUInt16LE(name.length, 28);
     entry.writeUInt32LE(offset, 42);
     locals.push(local, Buffer.from(name), data);
@@ -86,8 +121,8 @@ export function makeZip(names: string[], { encrypted = false } = {}): Buffer {
   const directory = Buffer.concat(central);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(names.length, 8);
-  end.writeUInt16LE(names.length, 10);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
   end.writeUInt32LE(directory.length, 12);
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, directory, end]);

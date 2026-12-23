@@ -194,6 +194,7 @@ Built so far:
 * **Intake** (`processor.service.ts`): the module subscribes to tender.collected. A new tender is saved as received, with version 1, its document URLs, its source and the first history row, in one transaction. nivida\_processor\_tenders\_total counts new and rejected.
 * **Normalize** (`stages/normalize.ts`): spaces cleaned; the closing date read; the state found; the fingerprint computed.
 * **Download documents** (`stages/download-documents.ts`, `stages/inspect-file.ts`, `stages/pdf.ts`): every document is downloaded, inspected and stored in object storage; tender\_documents gets the protection status, path, SHA-256 and size. nivida\_processor\_stage\_duration\_seconds records the stage download.
+* **Extract text** (`stages/extract-text.ts`, `stages/pdf.ts`): the text of every readable PDF, and of the PDFs inside a ZIP, is saved in tender\_documents.extracted\_text (stage extract).
 * **Tender states** (`tender-status.ts`, changeStatus in the service): every move of the Transitions table.
 
 Rules the code adds to the design:
@@ -207,17 +208,24 @@ Rules the code adds to the design:
 
 How documents are downloaded:
 
-* **One request rate per portal.** Downloads go through the same SiteLimiter as the collector ([collector](collector.md)), one file after the other. A file waits at most 1 minute for its turn, and a job stops downloading after 4 minutes and goes on in its next attempt, so it ends well before the queue's 10-minute lease.
+* **One request rate per portal.** Downloads go through the same SiteLimiter as the collector ([collector](collector.md)), one file after the other. A file waits at most 1 minute for its turn, and a job starts no new download or text extraction after 4 minutes and goes on in its next attempt, so it ends well before the queue's 10-minute lease.
 * **Links are not trusted.** Only http and https to public IP addresses are allowed. The address is checked when the connection is made, on every redirect, so a link on a portal cannot reach our own network. Limits: 50 MB a file, 2 minutes a download, 5 redirects.
 * **The bytes decide the type**, not the content type the portal sends: PDF, ZIP, or a web page. A web page with a password field, and HTTP 401 or 403, is login\_required. Any other web page or unknown format (also Word and Excel for now) is failed.
-* **PDFs are opened in a worker thread** with a limit of 60 seconds and 512 MB, because a broken or hostile file must not stop the server. A PDF encrypted with an empty password opens for everyone and is readable. A ZIP is protected when any entry is encrypted; the PDFs inside a ZIP are not opened yet.
+* **PDFs are opened in a worker thread** with a limit of 60 seconds and 512 MB, because a broken or hostile file must not stop the server. Loading pdf.js takes about a second, so up to 2 idle workers are kept for the next file; a worker whose file failed is ended. A PDF encrypted with an empty password opens for everyone and is readable. A ZIP is protected when any entry is encrypted.
 * **Storage.** The original file is kept as documents/\<sha256\>, so the same file is stored once. Protected and unreadable files are kept too; web pages are not. Files are encrypted at rest by the storage (S3\_ENCRYPTION=AES256, the default).
 * **Retries.** Each result is saved at once, so a retry downloads only what is missing. Timeouts, HTTP 408, 429 and 5xx are retried; after the 5th attempt the document is failed. A file the portal was never asked for (site on hold, server stopping) is not marked failed; that job goes to the dead letter queue.
 * A tender with documents saved before this stage existed gets them when its job is replayed or its row on the portal changes.
 
 Passwords published in a notice are not used yet: such a file is protected.
 
-Not built yet: stages 5 to 8 (text, AI, embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
+How text is read:
+
+* **Pages stay apart.** Pages are separated by a form feed. A page without text, usually a scan, is an empty page. OCR is not built, so a fully scanned PDF has no text; the log line "tender document text read" has the number of such pages.
+* extracted\_text is null until the document was read, and empty when it gave nothing, so it is not read twice.
+* **Limits:** 2 minutes and 5 million characters a document; in a ZIP 50 PDFs of up to 50 MB each, unpacked in memory. What was read before a limit is kept, and the log says what was left out. Other files in a ZIP, ZIPs inside a ZIP and PDFs with a password inside a ZIP are left out.
+* **Old Hindi fonts.** PDFs typed in fonts such as Kruti Dev show Hindi but hold Latin letters, so their text is unreadable. This is not detected yet; it must be solved before the AI stage uses the text, for example by reading such pages with OCR.
+
+Not built yet: OCR and stages 6 to 8 (AI, embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
 
 ## Related
 

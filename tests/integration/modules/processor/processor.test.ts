@@ -10,7 +10,7 @@ import type { TenderEvent, TenderStatus } from '../../../../src/modules/processo
 import { createMetrics } from '../../../../src/shared/metrics/metrics';
 import { SiteLimiter } from '../../../../src/shared/http/site-limiter';
 import { DbQueue } from '../../../../src/shared/queue/db-queue';
-import { makePdf } from '../../../helpers/files';
+import { makePdf, makeTextPdf } from '../../../helpers/files';
 import { startHttpServer } from '../../../helpers/http-server';
 import { MemoryStore } from '../../../helpers/memory-store';
 import { startPostgres } from '../../../helpers/postgres';
@@ -18,6 +18,8 @@ import { silenceLogger } from '../../../helpers/silence-logger';
 import { waitFor } from '../../../helpers/wait-for';
 
 silenceLogger();
+// Loading pdf.js in the first worker can take seconds on a busy machine.
+jest.setTimeout(30_000);
 
 let container: StartedPostgreSqlContainer;
 let db: Db;
@@ -275,6 +277,35 @@ describe('processor on PostgreSQL', () => {
         { protection_status: 'readable' },
         { protection_status: 'failed', ...nothing },
       ]);
+    });
+
+    it('saves the text of readable documents once', async () => {
+      answers['/1.pdf'] = { status: 200, body: makeTextPdf(['Notice inviting tender', '']) };
+      answers['/2.pdf'] = { status: 200, body: makePdf('secret') };
+      const { collect, store } = makeProcessor();
+      expect((await collect(payload())).isOk()).toBe(true);
+      const texts = async () =>
+        (
+          await db.query<{ extracted_text: string | null }>(
+            'SELECT extracted_text FROM tender_documents ORDER BY id',
+          )
+        ).rows;
+      const expected = [{ extracted_text: 'Notice inviting tender\f' }, { extracted_text: null }];
+      expect(await texts()).toEqual(expected);
+
+      store.get = () => Promise.reject(new Error('not read again'));
+      expect((await collect(payload())).isOk()).toBe(true);
+      expect(await texts()).toEqual(expected);
+    });
+
+    it('a failed read from storage is retried without a new download', async () => {
+      const { collect, store } = makeProcessor();
+      const get = store.get.bind(store);
+      store.get = () => Promise.reject(new Error('storage is down'));
+      await expect(collect(payload())).rejects.toThrow('storage is down');
+      store.get = get;
+      expect((await collect(payload(), 2)).isOk()).toBe(true);
+      expect(requested).toEqual(['/1.pdf', '/2.pdf']);
     });
 
     it('a portal on hold is not asked, and its files are never marked failed', async () => {

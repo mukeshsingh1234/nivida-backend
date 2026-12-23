@@ -148,6 +148,28 @@ export class ProcessorRepository {
     );
   }
 
+  /** Readable documents of the current version whose text was not read yet. */
+  async findDocumentsWithoutText(tenderId: number): Promise<{ id: number; storagePath: string }[]> {
+    const { rows } = await this.db.query<{ id: string; storage_path: string }>(
+      `SELECT d.id, d.storage_path
+       FROM tenders t
+       JOIN tender_versions v ON v.tender_id = t.id AND v.version_no = t.current_version
+       JOIN tender_documents d ON d.version_id = v.id
+       WHERE t.id = $1 AND d.protection_status = 'readable' AND d.storage_path IS NOT NULL
+         AND d.extracted_text IS NULL
+       ORDER BY d.id`,
+      [tenderId],
+    );
+    return rows.map((row) => ({ id: Number(row.id), storagePath: row.storage_path }));
+  }
+
+  async saveText(documentId: number, text: string): Promise<void> {
+    await this.db.query('UPDATE tender_documents SET extracted_text = $2 WHERE id = $1', [
+      documentId,
+      text,
+    ]);
+  }
+
   /** Makes the current version's documents exactly these URLs; rows that stay are untouched. */
   private async setDocuments(tx: DbClient, tenderId: number, urls: string[]): Promise<void> {
     await tx.query(
