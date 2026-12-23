@@ -428,6 +428,18 @@ describe('CollectorService.tick and runs', () => {
     expect(repo.finished[0]).toMatchObject({ status, detail, retried: false, httpStatus: 403 });
   });
 
+  it.each([
+    ['one hour', 60 * 60_000, '2026-12-22T11:10:00Z'],
+    ['days, cut to 24 hours', 7 * 24 * 60 * 60_000, '2026-12-23T10:10:00Z'],
+  ])('a Retry-After of %s moves the next run past it', async (_name, retryAfterMs, next) => {
+    const plugin = new ScriptedPlugin([{ status: 'rate_limited', tenders: [], retryAfterMs }]);
+    const { service, repo } = setup([plugin]);
+    await dueSource(service, repo);
+    await service.tick();
+    await service.idle();
+    expect(repo.sources[0]?.nextRunAt).toEqual(new Date(next));
+  });
+
   it('pauses the source after 5 failed runs in a row (circuit breaker)', async () => {
     const plugin = new ScriptedPlugin([{ status: 'blocked', tenders: [] }]);
     const { service, repo, metric } = setup([plugin]);

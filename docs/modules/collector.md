@@ -168,6 +168,17 @@ How it is built (`change-detection.ts`, table source\_row\_hashes, migration 006
 * Runs that are not ok change no hashes, so the next good run still sees every change.
 * Not built yet: purging rows of tenders the portal no longer lists (last\_seen\_at has an index for it).
 
+## Per-site Rate Limit
+
+One `SiteLimiter` (`plugins/site-limiter.ts`) is created in server.ts and shared by every plugin and run, so all sources on one portal together send no more than one visitor would. A site is the host name of the requested URL.
+
+* **One at a time.** Requests to one site wait for each other, in order, with a random 2-6 second gap after each one, also between runs and sources. Different sites do not wait for each other.
+* **After rate\_limited** the site is on hold for its Retry-After time (at most 24 hours), or for 30 seconds, 1, 2, then 4 minutes when there is no Retry-After. The gap is doubled for each rate limit, up to 4 times the normal gap; every 10 good responses take back one level.
+* **During a hold** a run waits if the hold is 5 minutes or shorter. For a longer hold it ends as rate\_limited without sending a request.
+* **Next run.** A run that ends as rate\_limited with a known wait gets its next\_run\_at at the first scheduled time after that wait, so a held site does not collect failures that would open the circuit breaker.
+* **Shutdown** ends every wait at once. A run that was still waiting is recorded as failed with "stopped by shutdown".
+* The state is in memory: a restart forgets holds and gaps. With more than one collector process it must move to a shared store.
+
 ## Website Plugin Settings
 
 The website plugin (`plugins/website.ts`) reads a source's settings (config\_json):
@@ -184,7 +195,7 @@ The website plugin (`plugins/website.ts`) reads a source's settings (config\_jso
 
 A field selector is "css" (the element's text, spaces collapsed), "css@attr" (an attribute) or "@attr" (an attribute of the row). Links are made absolute against the page URL. A tender seen on two pages of one run is kept once.
 
-One run uses one browser-like session: browser user agent and headers, en-IN, cookies kept between pages, one request at a time with a random 2-6 second pause between pages, 30-second timeout. If any page is not ok, the whole run takes that page's status and publishes nothing; the next run tries again. Settings that do not match the table above make the run layout\_changed with the reason in collection\_runs.error, without a request.
+One run uses one browser-like session: browser user agent and headers, en-IN, cookies kept between pages, every request sent through the site limiter (Per-site Rate Limit above), 30-second timeout. If any page is not ok, the whole run takes that page's status and publishes nothing; the next run tries again. Settings that do not match the table above make the run layout\_changed with the reason in collection\_runs.error, without a request.
 
 **Classifier rules** (`plugins/classifier.ts`), in this order: no response is error; HTTP 429 is rate\_limited (Retry-After is read); 5xx is error; 403 is blocked; HTTP 200 with the table is ok, even if the page also has a CAPTCHA login box, which many portals show on every page; otherwise the page text decides: "too many requests" is rate\_limited, a CAPTCHA input or image is captcha, "checking your browser" or "enable JavaScript" is js\_required, "access denied" is blocked; any other page is layout\_changed.
 
@@ -198,6 +209,7 @@ Built so far:
 * The scheduler and run lifecycle described in Collection Runs and Retries. server.ts starts the scheduler after the queue and stops it before the queue. Each tick: frees runs older than 30 minutes, skips due sources that are still running (moves next\_run\_at, counts nivida\_collector\_runs\_skipped\_total), then claims due sources with FOR UPDATE SKIP LOCKED and starts their runs in the background. A run retries once after 2 minutes only for the classifier result error (timeout, connection error, HTTP 5xx, or a plugin that throws). The run row, the source update and one tender.collected job per tender are written in one transaction. On shutdown a waiting retry is cut short and the run is recorded with what it has.
 * The plugin interface and registry (below), and the collector metrics runs, run duration, tenders found, last success, runs skipped and source paused.
 * Change detection (see Change Detection above).
+* The per-site rate limit (see Per-site Rate Limit above).
 * The website plugin and the response classifier (Website Plugin Settings above), registered in server.ts. Tested on synthetic pages in tests/fixtures/collector/synthetic; tests on real saved portal pages (the Phase 2 exit criteria) are still to come. On 22 December 2026 the NIC (GePNIC) portals and CPPP did not return their tender lists to plain HTTP clients or to a headless browser from the development machine: the list URL answered "session expired" and the menu links had no targets. Those portals may need the BrowserCollector or a reviewed bypass.
 
 Rules the code adds to the design:
@@ -208,7 +220,7 @@ Rules the code adds to the design:
 * tender.collected.closing\_at is the text the portal shows; the processor parses it.
 * When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. No alert rule watches that gauge yet (open point for metrics-and-alerts.md).
 
-Not built yet: the api\_json and browser plugins, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the per-site request rate limit across runs, purging old row hashes, the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
+Not built yet: the api\_json and browser plugins, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), purging old row hashes, the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
 
 ## Plugin Interface (code)
 

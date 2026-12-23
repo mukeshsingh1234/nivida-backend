@@ -13,9 +13,11 @@ import { CollectorService } from './collector.service';
 import type { CollectorServiceDeps } from './collector.service';
 import type { CollectorPlugin } from './plugins/plugin';
 import { createPluginRegistry } from './plugins/registry';
+import type { SiteLimiter } from './plugins/site-limiter';
 
 export type { CollectorService, Source } from './collector.service';
 export type { CollectorPlugin, FetchResult, RawTender } from './plugins/plugin';
+export { SiteLimiter } from './plugins/site-limiter';
 export { createWebsitePlugin } from './plugins/website';
 
 export type CollectorModuleDeps = {
@@ -24,6 +26,8 @@ export type CollectorModuleDeps = {
   registry: Registry;
   /** One plugin per source type (collector.md, Plugin Interface). */
   plugins: CollectorPlugin[];
+  /** The limiter the plugins share; stopped with the scheduler so shutdown never waits for it. */
+  siteLimiter?: SiteLimiter;
   /** Tick interval; only tests change it. */
   tickIntervalMs?: number;
 } & Pick<CollectorServiceDeps, 'now' | 'sleep'>;
@@ -45,7 +49,10 @@ export function createCollectorModule(db: Db, deps: CollectorModuleDeps): Collec
   const router = createCollectorRouter({ service, jwtSecret: deps.jwtSecret });
   const scheduler = createScheduler(
     () => service.tick(),
-    () => service.stop(),
+    () => {
+      deps.siteLimiter?.stop();
+      return service.stop();
+    },
     (error) => logger.error('collector tick failed', { error }),
     deps.tickIntervalMs,
   );

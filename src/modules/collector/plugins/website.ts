@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { classifyResponse, retryAfterMs } from './classifier';
 import { HttpSession } from './http';
 import type { CollectorPlugin, FetchResult, HealthStatus, PluginSource, RawTender } from './plugin';
+import { SiteLimiter } from './site-limiter';
 
 /**
  * A field selector: "css" reads the element's text, "css@attr" reads an attribute,
@@ -37,13 +38,10 @@ export type WebsiteSettings = z.infer<typeof websiteSettingsSchema>;
 
 export type WebsitePluginOptions = {
   timeoutMs?: number;
-  /** Waits between two requests to the same site; random 2-6 s by default. */
-  pause?: () => Promise<void>;
+  /** Shared by all plugins, so sources on one portal share its rate. Own limiter by default. */
+  limiter?: SiteLimiter;
   now?: () => Date;
 };
-
-const randomPause = () =>
-  new Promise<void>((resolve) => setTimeout(resolve, 2000 + Math.random() * 4000));
 
 const clean = (text: string) => text.replace(/\s+/g, ' ').trim();
 
@@ -97,12 +95,12 @@ function parseRows($: CheerioAPI, settings: WebsiteSettings, pageUrl: string): R
 
 /**
  * WebsiteCollector: HTML list pages read with CSS selectors from the source's settings
- * (collector.md, Plugin Interface). One request at a time with a pause between pages, cookies kept
+ * (collector.md, Plugin Interface). Every request goes through the site limiter, cookies are kept
  * for the run. If any page is not ok, the run takes that page's status and publishes nothing.
  */
 export function createWebsitePlugin(options: WebsitePluginOptions = {}): CollectorPlugin {
   const timeoutMs = options.timeoutMs ?? 30_000;
-  const pause = options.pause ?? randomPause;
+  const limiter = options.limiter ?? new SiteLimiter();
   const now = options.now ?? (() => new Date());
 
   async function fetchList(source: PluginSource): Promise<FetchResult> {
@@ -125,8 +123,19 @@ export function createWebsitePlugin(options: WebsitePluginOptions = {}): Collect
     let lastStatus: number | undefined;
 
     for (let page = 1; url && page <= settings.pages; page += 1) {
-      if (page > 1) await pause();
-      const response = await session.get(url, referer);
+      const pageUrl: string = url;
+      const slot = await limiter.run(pageUrl, () => session.get(pageUrl, referer));
+      if (!slot.sent) {
+        return slot.reason === 'on_hold'
+          ? {
+              status: 'rate_limited',
+              tenders: [],
+              retryAfterMs: slot.retryAfterMs,
+              error: `page ${page}: site is on hold after a rate limit, no request sent`,
+            }
+          : { status: 'error', tenders: [], error: `page ${page}: stopped by shutdown` };
+      }
+      const response = slot.value;
       if (!response.ok) {
         return { status: 'error', tenders: [], error: `page ${page}: ${response.error}` };
       }
@@ -140,6 +149,7 @@ export function createWebsitePlugin(options: WebsitePluginOptions = {}): Collect
       });
       if (status !== 'ok') {
         const wait = retryAfterMs(response.retryAfter, now());
+        if (status === 'rate_limited') limiter.rateLimited(pageUrl, wait);
         return {
           status,
           tenders: [],
@@ -148,6 +158,7 @@ export function createWebsitePlugin(options: WebsitePluginOptions = {}): Collect
           error: `page ${page}: ${status} (HTTP ${response.status})`,
         };
       }
+      limiter.succeeded(pageUrl);
       for (const tender of parseRows($, settings, response.url)) {
         if (seen.has(tender.externalId)) continue;
         seen.add(tender.externalId);

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import nock from 'nock';
 
 import type { PluginSource } from '../../../../../src/modules/collector/plugins/plugin';
+import { SiteLimiter } from '../../../../../src/modules/collector/plugins/site-limiter';
 import { createWebsitePlugin } from '../../../../../src/modules/collector/plugins/website';
 
 const FIXTURES = join(__dirname, '../../../../fixtures/collector/synthetic');
@@ -35,13 +36,23 @@ const source = (overrides: Record<string, unknown> = {}): PluginSource => ({
 });
 
 const pauses: number[] = [];
-const plugin = createWebsitePlugin({
-  timeoutMs: 2000,
-  pause: () => {
-    pauses.push(1);
-    return Promise.resolve();
-  },
-  now: () => new Date('2026-12-22T10:00:00Z'),
+const newPlugin = () => {
+  let clock = 1_000_000;
+  const limiter = new SiteLimiter({
+    now: () => clock,
+    sleep: (ms) => {
+      pauses.push(ms);
+      clock += ms;
+      return Promise.resolve();
+    },
+    random: () => 0,
+  });
+  const now = () => new Date('2026-12-22T10:00:00Z');
+  return { limiter, plugin: createWebsitePlugin({ timeoutMs: 2000, limiter, now }) };
+};
+let { limiter, plugin } = newPlugin();
+beforeEach(() => {
+  ({ limiter, plugin } = newPlugin());
 });
 
 beforeAll(() => nock.disableNetConnect());
@@ -93,7 +104,7 @@ describe('website plugin', () => {
       },
       expect.objectContaining({ externalId: '2026_EDU_103_1', title: 'Repair of school building' }),
     ]);
-    expect(pauses).toHaveLength(1);
+    expect(pauses).toEqual([2000]);
     expect(nock.isDone()).toBe(true);
   });
 
@@ -119,6 +130,32 @@ describe('website plugin', () => {
     nock(BASE).get('/list').reply(429, '', { 'Retry-After': '90' });
     const result = await plugin.fetch(source(), null);
     expect(result).toMatchObject({ status: 'rate_limited', retryAfterMs: 90_000 });
+  });
+
+  it('a rate limit holds the site: the next run sends no request while the hold is long', async () => {
+    nock(BASE).get('/list').reply(429, '', { 'Retry-After': '3600' });
+    await plugin.fetch(source(), null);
+
+    const other = await plugin.fetch({ ...source(), id: 2, name: 'same portal' }, null);
+    expect(other).toMatchObject({ status: 'rate_limited', tenders: [], retryAfterMs: 3_600_000 });
+    expect(other.error).toBe('page 1: site is on hold after a rate limit, no request sent');
+  });
+
+  it('two sources on one portal share its rate', async () => {
+    nock(BASE).get('/list').twice().reply(200, page('list-page-1.html'));
+    await Promise.all([
+      plugin.fetch(source({ pages: 1 }), null),
+      plugin.fetch({ ...source({ pages: 1 }), id: 2 }, null),
+    ]);
+    expect(pauses).toEqual([2000]);
+  });
+
+  it('a stopped limiter ends the run without a request', async () => {
+    limiter.stop();
+    expect(await plugin.fetch(source(), null)).toMatchObject({
+      status: 'error',
+      error: 'page 1: stopped by shutdown',
+    });
   });
 
   it('a failing later page fails the whole run and publishes nothing', async () => {

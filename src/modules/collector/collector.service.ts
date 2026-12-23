@@ -24,6 +24,7 @@ import type {
 } from './collector.types';
 import type { CollectorPlugin, FetchResult } from './plugins/plugin';
 import type { PluginRegistry } from './plugins/registry';
+import { MAX_HOLD_MS } from './plugins/site-limiter';
 
 export type { CollectionRun, Source } from './collector.types';
 
@@ -248,6 +249,10 @@ export class CollectorService {
     }
 
     const finishedAt = this.now();
+    // A rate-limited site is left alone until its hold ends, then the normal schedule goes on.
+    const holdMs =
+      result.status === 'rate_limited' ? Math.min(result.retryAfterMs ?? 0, MAX_HOLD_MS) : 0;
+    const nextRun = nextRunAt(source.schedule, new Date(finishedAt.getTime() + holdMs));
     const status = toRunStatus(result.status);
     const tenders = status === 'ok' ? result.tenders : [];
     const correlationId = randomUUID();
@@ -286,7 +291,7 @@ export class CollectorService {
           httpStatus: result.httpStatus ?? null,
           error: result.error ? result.error.slice(0, MAX_ERROR_LENGTH) : null,
         },
-        nextRunAt(source.schedule, finishedAt),
+        nextRun,
         MAX_CONSECUTIVE_FAILURES,
       );
       for (const tender of changed) {
