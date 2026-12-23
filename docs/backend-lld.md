@@ -12,7 +12,7 @@ This document describes how the Nivida backend is built inside: architecture sty
 | Web API | Express 5 \+ zod, served by Node.js, with neverthrow, jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client, cron-parser (source schedules), @aws-sdk/client-s3 (object storage), pdfjs-dist and yauzl (reading PDF and ZIP files) |
 | Database | PostgreSQL 16 \+ pgvector through node-postgres (pg); plain SQL in repositories; numbered SQL migration files. PostgreSQL is used instead of MySQL because vector search needs pgvector |
 | Queue | In-process queue behind a Queue interface, persisted in a PostgreSQL table (queue\_jobs). Redis Streams (consumer groups) can replace it later without changing the modules |
-| Documents | S3-compatible object storage (MinIO in development) |
+| Documents | S3-compatible object storage (SeaweedFS in development) |
 | Repository | nivida-backend: one codebase and one deployable process (modular monolith). Modules talk only through the queue or a module's public service, so any of them can later become a separate service |
 | Quality | ESLint, tsc, Jest \+ ts-jest, Supertest, Testcontainers, GitHub Actions CI |
 
@@ -82,7 +82,7 @@ nivida-backend/
 │   ├── e2e/                          # API-level flows on the full docker stack
 │   └── fixtures/                     # saved portal pages, JSON responses, sample PDFs
 ├── ops/prometheus/                   # alert rules (rules/nivida.yml) and their promtool tests
-├── Dockerfile   docker-compose.yml   # app, postgres (pgvector), minio, mailpit
+├── Dockerfile   docker-compose.yml   # app, postgres (pgvector), storage (SeaweedFS), mailpit
 ├── package.json   tsconfig.json   jest.config.mjs   eslint.config.mjs   .env.example
 └── .github/workflows/ci.yml
 ```
@@ -214,7 +214,7 @@ Tests follow the testing pyramid: many fast unit tests, fewer integration tests,
 | Level | What is tested | Tools | When it runs |
 | :---- | :---- | :---- | :---- |
 | Unit | Service and middleware logic alone: bot-detection classifier, each collector parser on saved pages, fingerprint and version diff, each pipeline stage, scoring, Rocchio update, feedback token signing, retry policy, idempotency keys, error mapping | Jest \+ ts-jest, fakes for repositories, queue and clients | Every push; under 1 minute |
-| Integration | Parts working with real infrastructure: repositories and migrations on PostgreSQL \+ pgvector, vector search, queue retry / DLQ / restart recovery on queue\_jobs, document storage, routes with middleware and a real database, webhooks | Jest \+ Testcontainers (PostgreSQL with pgvector, MinIO), Supertest, nock for HTTP mocks | Every pull request |
+| Integration | Parts working with real infrastructure: repositories and migrations on PostgreSQL \+ pgvector, vector search, queue retry / DLQ / restart recovery on queue\_jobs, document storage, routes with middleware and a real database, webhooks | Jest \+ Testcontainers (PostgreSQL with pgvector, SeaweedFS), Supertest, nock for HTTP mocks | Every pull request |
 | End to end | Full stack on docker compose with a fake portal and fake AI: source collected \-\> tender processed \-\> match \-\> email in Mailpit \-\> click Relevant \-\> next ranking changes; amendment alert; failed channel goes to retry and DLQ | Jest e2e suite \+ Playwright suite in the frontend repo | Nightly and before every phase review |
 | AI quality | Extraction accuracy on 30 hand-checked PDFs; top-10 relevance on a labelled set | Evaluation script, results stored per run | Weekly and when a prompt or model changes |
 | Load | Burst of 1,000 tenders and 10,000 alerts on one instance; queue lag and response times | k6 | Phase 6 |

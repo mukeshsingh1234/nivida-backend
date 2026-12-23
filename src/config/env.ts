@@ -32,7 +32,7 @@ const envSchema = z.object({
   SMTP_PASS: z.string().min(1).optional(),
   MAIL_FROM: z.string({ error: 'is required' }).min(3, 'is required'),
   S3_ENDPOINT: z.url({
-    error: 'must be the URL of the object storage, e.g. http://localhost:9000',
+    error: 'must be the URL of the object storage, e.g. http://localhost:8333',
   }),
   S3_REGION: z.string().min(1).default('us-east-1'),
   S3_BUCKET: z.string({ error: 'is required' }).min(3, 'must be a bucket name'),
