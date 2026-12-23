@@ -549,7 +549,7 @@ They also tell us how the schema should grow. Every week a query counts the labe
 
 * HNSW indexes on tender\_ai.embedding and business\_profiles.embedding for fast nearest-neighbour search.
 
-* Closed tenders older than 2 years move to an archive table; document files are deleted 90 days after closing while extracted text is kept; done queue\_jobs rows older than 30 days are purged.
+* Closed tenders older than 2 years move to an archive table; document files are deleted 90 days after closing while extracted text is kept; done queue\_jobs rows older than 30 days are purged. collection\_runs and source\_row\_hashes are purged after 30 days as described in the [collector](modules/collector.md#purging-old-rows).
 
 ## Events Between Modules
 

@@ -24,6 +24,7 @@ import type {
 } from './collector.types';
 import type { CollectorPlugin, FetchResult } from './plugins/plugin';
 import type { PluginRegistry } from './plugins/registry';
+import { MAX_HOLD_MS } from './plugins/site-limiter';
 
 export type { CollectionRun, Source } from './collector.types';
 
@@ -45,6 +46,10 @@ export type CollectorServiceDeps = {
 export const RETRY_DELAY_MS = 2 * 60_000;
 export const DEAD_RUN_MS = 30 * 60_000;
 export const MAX_CONSECUTIVE_FAILURES = 5;
+/** Old runs and row hashes are deleted once a day (collector.md, Purging Old Rows). */
+export const PURGE_INTERVAL_MS = 24 * 60 * 60_000;
+export const RUN_RETENTION_MS = 30 * 24 * 60 * 60_000;
+export const HASH_RETENTION_MS = 30 * 24 * 60 * 60_000;
 const MAX_ERROR_LENGTH = 500;
 
 const defaultSleep: Sleep = (ms, signal) =>
@@ -103,6 +108,7 @@ export class CollectorService {
   private readonly sleep: Sleep;
   private readonly running = new Set<Promise<void>>();
   private readonly stopController = new AbortController();
+  private lastPurgeAt: number | undefined;
 
   constructor(private readonly deps: CollectorServiceDeps) {
     this.now = deps.now ?? (() => new Date());
@@ -181,6 +187,7 @@ export class CollectorService {
   /**
    * One scheduler tick: free dead runs, skip due sources that are still running, then claim
    * the due sources and start their runs. Runs go on in the background; see idle().
+   * Once a day it also purges old rows.
    */
   async tick(): Promise<void> {
     if (this.stopController.signal.aborted) return;
@@ -206,6 +213,23 @@ export class CollectorService {
         })
         .finally(() => this.running.delete(run));
       this.running.add(run);
+    }
+
+    await this.purgeIfDue(now);
+  }
+
+  /** The first tick after a start purges, then one a day. A failure waits for the next day. */
+  private async purgeIfDue(now: Date): Promise<void> {
+    if (this.lastPurgeAt !== undefined && now.getTime() - this.lastPurgeAt < PURGE_INTERVAL_MS) {
+      return;
+    }
+    this.lastPurgeAt = now.getTime();
+    try {
+      const runs = await this.deps.repo.purgeRuns(new Date(now.getTime() - RUN_RETENTION_MS));
+      const hashes = await this.deps.repo.purgeRowHashes(now, HASH_RETENTION_MS);
+      logger.info('old collector rows purged', { runs, row_hashes: hashes });
+    } catch (error) {
+      logger.error('collector purge failed', { error });
     }
   }
 
@@ -248,6 +272,10 @@ export class CollectorService {
     }
 
     const finishedAt = this.now();
+    // A rate-limited site is left alone until its hold ends, then the normal schedule goes on.
+    const holdMs =
+      result.status === 'rate_limited' ? Math.min(result.retryAfterMs ?? 0, MAX_HOLD_MS) : 0;
+    const nextRun = nextRunAt(source.schedule, new Date(finishedAt.getTime() + holdMs));
     const status = toRunStatus(result.status);
     const tenders = status === 'ok' ? result.tenders : [];
     const correlationId = randomUUID();
@@ -286,7 +314,7 @@ export class CollectorService {
           httpStatus: result.httpStatus ?? null,
           error: result.error ? result.error.slice(0, MAX_ERROR_LENGTH) : null,
         },
-        nextRunAt(source.schedule, finishedAt),
+        nextRun,
         MAX_CONSECUTIVE_FAILURES,
       );
       for (const tender of changed) {

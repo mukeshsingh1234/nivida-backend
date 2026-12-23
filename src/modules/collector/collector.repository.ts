@@ -87,7 +87,7 @@ function toRun(row: RunRow): CollectionRun {
   };
 }
 
-/** sources and collection_runs. Only this file has collector SQL. */
+/** sources, collection_runs and source_row_hashes. Only this file has collector SQL. */
 export class CollectorRepository {
   constructor(private readonly db: Db) {}
 
@@ -280,6 +280,45 @@ export class CollectorRepository {
     );
     const row = rows[0];
     return row ? { active: row.active, consecutiveFailures: row.consecutive_failures } : undefined;
+  }
+
+  /**
+   * Deletes runs that started before `before`. The newest run and the newest good run of every
+   * source stay, because last_run and last_success_at are read from them. Returns how many went.
+   */
+  async purgeRuns(before: Date): Promise<number> {
+    const { rowCount } = await this.db.query(
+      `DELETE FROM collection_runs r
+       WHERE r.started_at < $1
+         AND EXISTS (
+           SELECT 1 FROM collection_runs n
+           WHERE n.source_id = r.source_id AND (n.started_at, n.id) > (r.started_at, r.id))
+         AND (r.status <> 'ok' OR EXISTS (
+           SELECT 1 FROM collection_runs n
+           WHERE n.source_id = r.source_id AND n.status = 'ok'
+             AND (n.started_at, n.id) > (r.started_at, r.id)))`,
+      [before],
+    );
+    return rowCount ?? 0;
+  }
+
+  /**
+   * Deletes hashes of tenders not seen for retentionMs before the source's last good run. Counted
+   * from that run, not from now: a source that was off for weeks must not publish everything again.
+   */
+  async purgeRowHashes(now: Date, retentionMs: number): Promise<number> {
+    const { rowCount } = await this.db.query(
+      `DELETE FROM source_row_hashes h
+       USING (
+         SELECT source_id, max(finished_at) AS last_ok_at FROM collection_runs
+         WHERE status = 'ok' GROUP BY source_id
+       ) ok
+       WHERE h.source_id = ok.source_id
+         AND h.last_seen_at < $1 -- implied by the next line; lets the index be used
+         AND h.last_seen_at < ok.last_ok_at - make_interval(secs => $2::double precision / 1000)`,
+      [new Date(now.getTime() - retentionMs), retentionMs],
+    );
+    return rowCount ?? 0;
   }
 
   /** Stored row hashes of these tenders of one source (change detection). */
