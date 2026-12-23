@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { withTransaction } from '../../database/db';
 import type { Db } from '../../database/db';
+import { MAX_HOLD_MS } from '../../shared/http/site-limiter';
 import type { Queue } from '../../shared/queue/queue';
 import type { AppError } from '../../shared/utils/errors';
 import { ConflictError, NotFoundError, ValidationError } from '../../shared/utils/errors';
@@ -25,7 +26,6 @@ import type {
 } from './collector.types';
 import type { CollectorPlugin, FetchResult } from './plugins/plugin';
 import type { PluginRegistry } from './plugins/registry';
-import { MAX_HOLD_MS } from './plugins/site-limiter';
 
 export type { CollectionRun, Source } from './collector.types';
 

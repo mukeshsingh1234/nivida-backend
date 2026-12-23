@@ -1,7 +1,8 @@
-import { classifyResponse, retryAfterMs } from './classifier';
+import { retryAfterMs } from '../../../shared/http/retry-after';
+import type { SiteLimiter } from '../../../shared/http/site-limiter';
+import { classifyResponse } from './classifier';
 import type { PageResponse } from './http';
 import type { FetchResult } from './plugin';
-import type { SiteLimiter } from './site-limiter';
 
 export type SiteRequest = {
   limiter: SiteLimiter;

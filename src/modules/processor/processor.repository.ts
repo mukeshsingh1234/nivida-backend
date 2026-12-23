@@ -1,5 +1,5 @@
-import type { DbClient } from '../../database/db';
-import type { NormalizedTender, StoredTender } from './processor.types';
+import type { Db, DbClient } from '../../database/db';
+import type { DocumentResult, NormalizedTender, StoredTender } from './processor.types';
 import { COLLECTED_EVENT } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
 
@@ -18,6 +18,8 @@ type TenderRow = {
 
 /** tenders and its child tables. Only this file has processor SQL. */
 export class ProcessorRepository {
+  constructor(private readonly db: Db) {}
+
   /**
    * Saves a new tender as received, with its source, version 1, documents and first history row.
    * Returns undefined, and saves nothing, when the source already has this external id.
@@ -120,6 +122,30 @@ export class ProcessorRepository {
     if (!rowCount) return false;
     await this.addHistory(tx, id, from, to, event);
     return true;
+  }
+
+  /** Documents of the current version that were not downloaded yet. */
+  async findPendingDocuments(tenderId: number): Promise<{ id: number; url: string }[]> {
+    const { rows } = await this.db.query<{ id: string; url: string }>(
+      `SELECT d.id, d.url
+       FROM tenders t
+       JOIN tender_versions v ON v.tender_id = t.id AND v.version_no = t.current_version
+       JOIN tender_documents d ON d.version_id = v.id
+       WHERE t.id = $1 AND d.protection_status IS NULL
+       ORDER BY d.id`,
+      [tenderId],
+    );
+    return rows.map((row) => ({ id: Number(row.id), url: row.url }));
+  }
+
+  /** Does nothing when the document was removed from the tender during its download. */
+  async saveDocument(id: number, document: DocumentResult): Promise<void> {
+    await this.db.query(
+      `UPDATE tender_documents
+       SET protection_status = $2, storage_path = $3, sha256 = $4, size_bytes = $5
+       WHERE id = $1`,
+      [id, document.protectionStatus, document.storagePath, document.sha256, document.sizeBytes],
+    );
   }
 
   /** Makes the current version's documents exactly these URLs; rows that stay are untouched. */

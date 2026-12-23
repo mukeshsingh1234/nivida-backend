@@ -1,5 +1,5 @@
 # Local stack: docker compose up -d
-# postgres + minio + mailpit for development. The app service is optional:
+# postgres + storage + mailpit for development. The app service is optional:
 # docker compose --profile app up -d --build
 services:
   postgres:
@@ -20,17 +20,19 @@ services:
       timeout: 3s
       retries: 10
 
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+  # S3-compatible storage for tender documents. The same version is used by the integration tests.
+  storage:
+    image: chrislusf/seaweedfs:4.59
+    command: server -dir=/data -s3 -volume.max=20 -master.volumeSizeLimitMB=256
     environment:
-      MINIO_ROOT_USER: nivida
-      MINIO_ROOT_PASSWORD: nivida-dev-secret
+      AWS_ACCESS_KEY_ID: nivida
+      AWS_SECRET_ACCESS_KEY: nivida-dev-secret
+      # Turns on encryption at rest (S3_ENCRYPTION=AES256). Files cannot be read without it.
+      WEED_S3_SSE_KEY: nivida-dev-encryption-key
     ports:
-      - '9000:9000' # S3 API
-      - '9001:9001' # web console
+      - '127.0.0.1:8333:8333' # S3 API
     volumes:
-      - minio-data:/data
+      - storage-data:/data
 
   mailpit:
     image: axllent/mailpit:latest
@@ -51,10 +53,14 @@ services:
       DATABASE_URL: postgres://nivida:nivida@postgres:5432/nivida
       FRONTEND_ORIGIN: http://localhost:3000
       LOG_LEVEL: info
+      S3_ENDPOINT: http://storage:8333
+      S3_BUCKET: nivida-documents
+      S3_ACCESS_KEY_ID: nivida
+      S3_SECRET_ACCESS_KEY: nivida-dev-secret
     ports:
       - '4000:4000'
       - '127.0.0.1:9100:9100'
 
 volumes:
   postgres-data:
-  minio-data:
+  storage-data:

@@ -9,10 +9,10 @@ This document describes how the Nivida backend is built inside: architecture sty
 | Item | Choice |
 | :---- | :---- |
 | Language | TypeScript 5 (strict) on Node.js 22 |
-| Web API | Express 5 \+ zod, served by Node.js, with neverthrow, jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client and cron-parser (source schedules) |
+| Web API | Express 5 \+ zod, served by Node.js, with neverthrow, jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client, cron-parser (source schedules), @aws-sdk/client-s3 (object storage), pdfjs-dist and yauzl (reading PDF and ZIP files) |
 | Database | PostgreSQL 16 \+ pgvector through node-postgres (pg); plain SQL in repositories; numbered SQL migration files. PostgreSQL is used instead of MySQL because vector search needs pgvector |
 | Queue | In-process queue behind a Queue interface, persisted in a PostgreSQL table (queue\_jobs). Redis Streams (consumer groups) can replace it later without changing the modules |
-| Documents | S3-compatible object storage (MinIO in development) |
+| Documents | S3-compatible object storage (SeaweedFS in development) |
 | Repository | nivida-backend: one codebase and one deployable process (modular monolith). Modules talk only through the queue or a module's public service, so any of them can later become a separate service |
 | Quality | ESLint, tsc, Jest \+ ts-jest, Supertest, Testcontainers, GitHub Actions CI |
 
@@ -36,6 +36,7 @@ nivida-backend/
 │   │   ├── queue/                    # queue.ts (interface), db-queue.ts (in-process + PostgreSQL)
 │   │   ├── ai/                       # llm.client.ts, embedding.client.ts, rate-limiter.ts, cache.ts
 │   │   ├── storage/                  # object-store.ts (upload, download, encryption)
+│   │   ├── http/                     # site-limiter.ts (one request rate per portal), download.ts, retry-after.ts
 │   │   ├── middleware/               # auth, admin, error, rate-limit, validate-request, request-id, http-metrics
 │   │   ├── metrics/                  # metrics.ts: the generic metrics of metrics-and-alerts.md
 │   │   └── utils/                    # logger.ts (winston), errors.ts, result.ts (neverthrow)
@@ -49,7 +50,7 @@ nivida-backend/
 │   │   │   ├── collector.schedule.ts    # next_run_at from the cron schedule (cron-parser)
 │   │   │   ├── collector.metrics.ts     # collector metrics of metrics-and-alerts.md
 │   │   │   ├── change-detection.ts      # row hash for change detection
-│   │   │   └── plugins/                 # plugin.ts, registry.ts, website.ts, classifier.ts, http.ts, site-limiter.ts, site-request.ts, api-json.ts; browser later
+│   │   │   └── plugins/                 # plugin.ts, registry.ts, website.ts, classifier.ts, http.ts, site-request.ts, api-json.ts; browser later
 │   │   ├── processor/             # Tender Processor
 │   │   │   ├── processor.router.ts      # tender detail and save APIs
 │   │   │   ├── processor.service.ts     # tender.collected handler, changeStatus; later pipeline runner, amendments
@@ -57,7 +58,7 @@ nivida-backend/
 │   │   │   ├── processor.schemas.ts     # tender.collected payload (zod)
 │   │   │   ├── processor.metrics.ts     # processor metrics of metrics-and-alerts.md
 │   │   │   ├── tender-status.ts         # the allowed moves between tender states
-│   │   │   └── stages/                  # normalize.ts; later identify, amendment, download,
+│   │   │   └── stages/                  # normalize.ts, download-documents.ts, inspect-file.ts, pdf.ts; later identify, amendment, download,
 │   │   │                                # extract-text, ai-extract, embed, save-publish
 │   │   ├── matcher/                   # Matching, recommendation, feedback
 │   │   │   ├── matcher.router.ts        # recommendations, feedback, /f/:token
@@ -81,7 +82,7 @@ nivida-backend/
 │   ├── e2e/                          # API-level flows on the full docker stack
 │   └── fixtures/                     # saved portal pages, JSON responses, sample PDFs
 ├── ops/prometheus/                   # alert rules (rules/nivida.yml) and their promtool tests
-├── Dockerfile   docker-compose.yml   # app, postgres (pgvector), minio, mailpit
+├── Dockerfile   docker-compose.yml   # app, postgres (pgvector), storage (SeaweedFS), mailpit
 ├── package.json   tsconfig.json   jest.config.mjs   eslint.config.mjs   .env.example
 └── .github/workflows/ci.yml
 ```
@@ -213,7 +214,7 @@ Tests follow the testing pyramid: many fast unit tests, fewer integration tests,
 | Level | What is tested | Tools | When it runs |
 | :---- | :---- | :---- | :---- |
 | Unit | Service and middleware logic alone: bot-detection classifier, each collector parser on saved pages, fingerprint and version diff, each pipeline stage, scoring, Rocchio update, feedback token signing, retry policy, idempotency keys, error mapping | Jest \+ ts-jest, fakes for repositories, queue and clients | Every push; under 1 minute |
-| Integration | Parts working with real infrastructure: repositories and migrations on PostgreSQL \+ pgvector, vector search, queue retry / DLQ / restart recovery on queue\_jobs, document storage, routes with middleware and a real database, webhooks | Jest \+ Testcontainers (PostgreSQL with pgvector, MinIO), Supertest, nock for HTTP mocks | Every pull request |
+| Integration | Parts working with real infrastructure: repositories and migrations on PostgreSQL \+ pgvector, vector search, queue retry / DLQ / restart recovery on queue\_jobs, document storage, routes with middleware and a real database, webhooks | Jest \+ Testcontainers (PostgreSQL with pgvector, SeaweedFS), Supertest, nock for HTTP mocks | Every pull request |
 | End to end | Full stack on docker compose with a fake portal and fake AI: source collected \-\> tender processed \-\> match \-\> email in Mailpit \-\> click Relevant \-\> next ranking changes; amendment alert; failed channel goes to retry and DLQ | Jest e2e suite \+ Playwright suite in the frontend repo | Nightly and before every phase review |
 | AI quality | Extraction accuracy on 30 hand-checked PDFs; top-10 relevance on a labelled set | Evaluation script, results stored per run | Weekly and when a prompt or model changes |
 | Load | Burst of 1,000 tenders and 10,000 alerts on one instance; queue lag and response times | k6 | Phase 6 |

@@ -15,7 +15,7 @@ const elements = [
   { type: 'types', pattern: 'src/types' },
   { type: 'shared-utils', pattern: 'src/shared/utils' },
   { type: 'shared-middleware', pattern: 'src/shared/middleware' },
-  { type: 'shared-infra', pattern: 'src/shared/{queue,ai,storage,metrics,email}' },
+  { type: 'shared-infra', pattern: 'src/shared/{queue,ai,storage,metrics,email,http}' },
   { type: 'module', pattern: 'src/modules/*', capture: ['module'] },
   { type: 'app', pattern: 'src' },
 ].map((element) => ({ ...element, partialMatch: false }));
@@ -98,7 +98,9 @@ export default tseslint.config(
   {
     languageOptions: {
       parserOptions: {
-        projectService: { allowDefaultProject: ['*.mjs', 'scripts/*.mjs'] },
+        projectService: {
+          allowDefaultProject: ['*.mjs', 'scripts/*.mjs', 'src/modules/processor/stages/*.mjs'],
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },

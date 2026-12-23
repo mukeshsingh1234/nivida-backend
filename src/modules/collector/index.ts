@@ -2,6 +2,7 @@ import type { Router } from 'express';
 import type { Registry } from 'prom-client';
 
 import type { Db } from '../../database/db';
+import type { SiteLimiter } from '../../shared/http/site-limiter';
 import type { Queue } from '../../shared/queue/queue';
 import { logger } from '../../shared/utils/logger';
 import { createCollectorMetrics } from './collector.metrics';
@@ -13,11 +14,9 @@ import { CollectorService } from './collector.service';
 import type { CollectorServiceDeps } from './collector.service';
 import type { CollectorPlugin } from './plugins/plugin';
 import { createPluginRegistry } from './plugins/registry';
-import type { SiteLimiter } from './plugins/site-limiter';
 
 export type { CollectorService, Source } from './collector.service';
 export type { CollectorPlugin, FetchResult, RawTender } from './plugins/plugin';
-export { SiteLimiter } from './plugins/site-limiter';
 export { createApiJsonPlugin } from './plugins/api-json';
 export { createWebsitePlugin } from './plugins/website';
 

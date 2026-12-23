@@ -5,7 +5,7 @@ import nock from 'nock';
 
 import { createApiJsonPlugin } from '../../../../../src/modules/collector/plugins/api-json';
 import type { PluginSource } from '../../../../../src/modules/collector/plugins/plugin';
-import { SiteLimiter } from '../../../../../src/modules/collector/plugins/site-limiter';
+import { SiteLimiter } from '../../../../../src/shared/http/site-limiter';
 
 const GEM = join(__dirname, '../../../../fixtures/collector/portals/gem');
 const read = (name: string) => readFileSync(join(GEM, name), 'utf8');

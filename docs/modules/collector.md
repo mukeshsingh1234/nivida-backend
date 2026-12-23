@@ -186,7 +186,7 @@ The first scheduler tick after a start, and then one tick a day, deletes old row
 
 ## Per-site Rate Limit
 
-One `SiteLimiter` (`plugins/site-limiter.ts`) is created in server.ts and shared by every plugin and run, so all sources on one portal together send no more than one visitor would. A site is the host name of the requested URL.
+One `SiteLimiter` (`src/shared/http/site-limiter.ts`) is created in server.ts and shared by every plugin and run, so all sources on one portal together send no more than one visitor would. A site is the host name of the requested URL.
 
 * **One at a time.** Requests to one site wait for each other, in order, with a random 2-6 second gap after each one, also between runs and sources. Different sites do not wait for each other.
 * **After rate\_limited** the site is on hold for its Retry-After time (at most 24 hours), or for 30 seconds, 1, 2, then 4 minutes when there is no Retry-After. The gap is doubled for each rate limit, up to 4 times the normal gap; every 10 good responses take back one level.

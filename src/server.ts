@@ -11,12 +11,13 @@ import {
   createApiJsonPlugin,
   createCollectorModule,
   createWebsitePlugin,
-  SiteLimiter,
 } from './modules/collector';
 import { createProcessorModule } from './modules/processor';
 import { createSmtpMailer } from './shared/email/mailer';
+import { SiteLimiter } from './shared/http/site-limiter';
 import { createMetrics } from './shared/metrics/metrics';
 import { DbQueue } from './shared/queue/db-queue';
+import { S3ObjectStore } from './shared/storage/object-store';
 import { logger } from './shared/utils/logger';
 
 function listen(server: Server, port: number): Promise<void> {
@@ -55,8 +56,16 @@ async function main(): Promise<void> {
     jwtSecret: env.JWT_SECRET,
     registry: metrics.registry,
   });
-  createProcessorModule(db, { queue, registry: metrics.registry });
+  const store = new S3ObjectStore({
+    endpoint: env.S3_ENDPOINT,
+    region: env.S3_REGION,
+    bucket: env.S3_BUCKET,
+    accessKeyId: env.S3_ACCESS_KEY_ID,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    encryption: env.S3_ENCRYPTION,
+  });
   const siteLimiter = new SiteLimiter();
+  createProcessorModule(db, { queue, registry: metrics.registry, store, siteLimiter });
   const collector = createCollectorModule(db, {
     jwtSecret: env.JWT_SECRET,
     queue,
@@ -80,6 +89,10 @@ async function main(): Promise<void> {
 
   await listen(apiHttp, env.PORT);
   await listen(metricsHttp, env.METRICS_PORT);
+  // Without storage the API still works; document jobs are retried until it is back.
+  await store
+    .ensureBucket()
+    .catch((error: unknown) => logger.error('object storage is not ready', { error }));
   await queue.start();
   await collector.service.initMetrics();
   collector.scheduler.start();
@@ -90,6 +103,7 @@ async function main(): Promise<void> {
     await Promise.all([close(apiHttp), close(metricsHttp)]);
     await collector.scheduler.stop();
     await queue.stop();
+    store.close();
     await db.end();
     process.exit(0);
   };

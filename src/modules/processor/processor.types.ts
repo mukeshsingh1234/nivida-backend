@@ -28,3 +28,16 @@ export type StoredTender = {
   documentUrls: string[];
   lastSeenAt: Date;
 };
+
+/** tender_documents.protection_status; password_supplied is not used yet. */
+export type ProtectionStatus =
+  'readable' | 'protected' | 'password_supplied' | 'login_required' | 'failed';
+
+/** What is saved about a document after its download. */
+export type DocumentResult = {
+  protectionStatus: ProtectionStatus;
+  /** Key in object storage; null when there is no file to keep. */
+  storagePath: string | null;
+  sha256: string | null;
+  sizeBytes: number | null;
+};

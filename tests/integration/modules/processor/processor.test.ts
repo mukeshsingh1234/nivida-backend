@@ -8,28 +8,48 @@ import { runMigrations } from '../../../../src/database/migrator';
 import { createProcessorModule } from '../../../../src/modules/processor';
 import type { TenderEvent, TenderStatus } from '../../../../src/modules/processor/tender-status';
 import { createMetrics } from '../../../../src/shared/metrics/metrics';
+import { SiteLimiter } from '../../../../src/shared/http/site-limiter';
 import { DbQueue } from '../../../../src/shared/queue/db-queue';
+import { makePdf } from '../../../helpers/files';
+import { startHttpServer } from '../../../helpers/http-server';
+import { MemoryStore } from '../../../helpers/memory-store';
 import { startPostgres } from '../../../helpers/postgres';
 import { silenceLogger } from '../../../helpers/silence-logger';
 import { waitFor } from '../../../helpers/wait-for';
 
 silenceLogger();
+// Loading pdf.js in the first worker can take seconds on a busy machine.
+jest.setTimeout(30_000);
 
 let container: StartedPostgreSqlContainer;
 let db: Db;
+/** Stands for the portal's file server: what each path answers, and what was asked for. */
+let portal: Awaited<ReturnType<typeof startHttpServer>>;
+let answers: Record<string, { status: number; body: Buffer | string }>;
+let requested: string[];
 
 beforeAll(async () => {
+  portal = await startHttpServer((req, res) => {
+    requested.push(req.url!);
+    const answer = answers[req.url!] ?? { status: 404, body: '' };
+    res.writeHead(answer.status).end(answer.body);
+  });
   container = await startPostgres();
   db = createDb({ connectionString: container.getConnectionUri(), max: 10 });
   await runMigrations(db, join(__dirname, '../../../../src/database/migrations'));
 }, 120_000);
 
 afterAll(async () => {
+  await portal?.close();
   await db?.end();
   await container?.stop();
 });
 
 beforeEach(async () => {
+  requested = [];
+  answers = Object.fromEntries(
+    ['/1.pdf', '/2.pdf', '/3.pdf'].map((path) => [path, { status: 200, body: makePdf() }]),
+  );
   await db.query('TRUNCATE sources, tenders, queue_jobs RESTART IDENTITY CASCADE');
   await db.query(
     `INSERT INTO sources (name, type, base_url, schedule)
@@ -40,9 +60,26 @@ beforeEach(async () => {
 function makeProcessor() {
   const metrics = createMetrics({ version: 't', commit: 't' });
   const queue = new DbQueue(db, metrics, { pollIntervalMs: 200, concurrency: 5 });
-  const { service } = createProcessorModule(db, { queue, registry: metrics.registry });
+  const store = new MemoryStore();
+  let clock = 0; // the limiter's gaps take no real time
+  const siteLimiter = new SiteLimiter({
+    now: () => clock,
+    sleep: (ms) => {
+      clock += ms;
+      return Promise.resolve();
+    },
+  });
+  const { service } = createProcessorModule(db, {
+    queue,
+    registry: metrics.registry,
+    store,
+    siteLimiter,
+    allowAddress: () => true,
+  });
+  const collect = (jobPayload: ReturnType<typeof payload>, attempt = 1) =>
+    service.handleCollected({ payload: jobPayload, attempt });
   const results = () => metrics.registry.getSingleMetricAsString('nivida_processor_tenders_total');
-  return { queue, service, results };
+  return { queue, service, collect, store, siteLimiter, results };
 }
 
 const payload = (overrides: Record<string, unknown> = {}) => ({
@@ -53,7 +90,7 @@ const payload = (overrides: Record<string, unknown> = {}) => ({
   organisation: 'PWD Uttarakhand',
   closing_at: '30-Dec-2026 03:00 PM',
   detail_url: 'https://uktenders.gov.in/t/1',
-  document_urls: ['https://uktenders.gov.in/1.pdf', 'https://uktenders.gov.in/2.pdf'],
+  document_urls: [`${portal.url}/1.pdf`, `${portal.url}/2.pdf`],
   collected_at: '2026-12-22T10:03:00Z',
   ...overrides,
 });
@@ -105,26 +142,23 @@ describe('processor on PostgreSQL', () => {
   });
 
   it('the same job twice, also at the same time, saves one tender', async () => {
-    const { service } = makeProcessor();
-    const both = await Promise.all([
-      service.handleCollected({ payload: payload() }),
-      service.handleCollected({ payload: payload() }),
-    ]);
+    const { collect } = makeProcessor();
+    const both = await Promise.all([collect(payload()), collect(payload())]);
     expect(both.every((result) => result.isOk())).toBe(true);
     expect(await tenderRows()).toHaveLength(1);
     expect(await documentUrls()).toHaveLength(2);
   });
 
   it('a change before the pipeline has finished updates the tender; an older job does not', async () => {
-    const { service } = makeProcessor();
-    await service.handleCollected({ payload: payload() });
+    const { collect } = makeProcessor();
+    await collect(payload());
     const newer = payload({
       closing_at: '06-Jan-2027 03:00 PM',
-      document_urls: ['https://uktenders.gov.in/2.pdf', 'https://uktenders.gov.in/3.pdf'],
+      document_urls: [`${portal.url}/2.pdf`, `${portal.url}/3.pdf`],
       collected_at: '2026-12-23T10:03:00Z',
     });
-    expect((await service.handleCollected({ payload: newer })).isOk()).toBe(true);
-    expect((await service.handleCollected({ payload: payload() })).isOk()).toBe(true);
+    expect((await collect(newer)).isOk()).toBe(true);
+    expect((await collect(payload())).isOk()).toBe(true);
 
     expect(await tenderRows()).toMatchObject([
       { closing_at: new Date('2027-01-06T09:30:00Z'), status: 'received', current_version: 1 },
@@ -134,16 +168,16 @@ describe('processor on PostgreSQL', () => {
   });
 
   it('a change of an open tender goes to the dead letter queue and changes nothing', async () => {
-    const { service } = makeProcessor();
-    await service.handleCollected({ payload: payload() });
+    const { collect } = makeProcessor();
+    await collect(payload());
     await db.query("UPDATE tenders SET status = 'open'");
 
     const same = payload({ collected_at: '2026-12-23T10:03:00Z' });
-    expect((await service.handleCollected({ payload: same })).isOk()).toBe(true);
+    expect((await collect(same)).isOk()).toBe(true);
     expect(await lastSeen()).toEqual(new Date('2026-12-23T10:03:00Z'));
 
     const changed = payload({ title: 'Road work 2', collected_at: '2026-12-24T10:03:00Z' });
-    const result = await service.handleCollected({ payload: changed });
+    const result = await collect(changed);
     expect(result._unsafeUnwrapErr()).toMatchObject({ kind: 'permanent' });
     expect(await tenderRows()).toMatchObject([{ title: 'Road work' }]);
     expect(await lastSeen()).toEqual(new Date('2026-12-23T10:03:00Z'));
@@ -153,8 +187,8 @@ describe('processor on PostgreSQL', () => {
     ['a payload that is not valid', { title: '' }, /not valid: title/],
     ['an unknown source', { source_id: 99 }, /source 99 does not exist/],
   ])('%s is rejected for good', async (_name, overrides, message) => {
-    const { service, results } = makeProcessor();
-    const result = await service.handleCollected({ payload: payload(overrides) });
+    const { collect, results } = makeProcessor();
+    const result = await collect(payload(overrides));
     expect(result._unsafeUnwrapErr()).toMatchObject({ kind: 'permanent' });
     expect(result._unsafeUnwrapErr().message).toMatch(message);
     expect(await tenderRows()).toEqual([]);
@@ -166,9 +200,9 @@ describe('processor on PostgreSQL', () => {
       `INSERT INTO sources (name, type, base_url, schedule)
        VALUES ('cppp', 'website', 'https://eprocure.gov.in', '*/10 * * * *')`,
     );
-    const { service } = makeProcessor();
-    await service.handleCollected({ payload: payload() });
-    await service.handleCollected({ payload: payload({ source_id: 2 }) });
+    const { collect } = makeProcessor();
+    await collect(payload());
+    await collect(payload({ source_id: 2 }));
     const { rows } = await db.query<{ n: number }>(
       'SELECT count(*)::int AS n FROM tenders GROUP BY fingerprint',
     );
@@ -176,8 +210,8 @@ describe('processor on PostgreSQL', () => {
   });
 
   it('changeStatus saves an allowed move with its history and refuses others', async () => {
-    const { service } = makeProcessor();
-    await service.handleCollected({ payload: payload() });
+    const { service, collect } = makeProcessor();
+    await collect(payload());
     const change = (status: TenderStatus, event: TenderEvent) =>
       withTransaction(db, (tx) => service.changeStatus(tx, { id: 1, status }, event));
 
@@ -189,5 +223,82 @@ describe('processor on PostgreSQL', () => {
     expect(await tenderRows()).toMatchObject([{ status: 'open' }]);
     const { rows } = await db.query('SELECT event FROM tender_status_history ORDER BY id');
     expect(rows).toEqual([{ event: 'collected' }, { event: 'pipeline_finished' }]);
+  });
+
+  describe('documents', () => {
+    async function documents() {
+      const { rows } = await db.query<Record<string, unknown>>(
+        `SELECT protection_status, storage_path, sha256, size_bytes::int AS size_bytes
+         FROM tender_documents ORDER BY id`,
+      );
+      return rows;
+    }
+    const nothing = { storage_path: null, sha256: null, size_bytes: null };
+
+    it('stores readable and protected files, once per content, and marks a login page', async () => {
+      answers['/2.pdf'] = { status: 200, body: makePdf('secret') };
+      answers['/login'] = { status: 200, body: '<html><input type="password"></html>' };
+      const { collect, store } = makeProcessor();
+      const urls = ['/1.pdf', '/2.pdf', '/3.pdf', '/login', '/gone'].map((p) => portal.url + p);
+      expect((await collect(payload({ document_urls: urls }))).isOk()).toBe(true);
+
+      const rows = await documents();
+      expect(rows.map((row) => row.protection_status)).toEqual([
+        'readable',
+        'protected',
+        'readable',
+        'login_required',
+        'failed',
+      ]);
+      expect(rows[0]).toEqual(rows[2]); // the same file under two links
+      expect(rows[0]!.storage_path).toBe(`documents/${rows[0]!.sha256 as string}`);
+      expect(rows[0]!.size_bytes).toBe(makePdf().length);
+      expect(rows[3]).toMatchObject(nothing);
+      expect(rows[4]).toMatchObject(nothing);
+      expect(store.objects.size).toBe(2);
+      expect(await store.get(rows[0]!.storage_path as string)).toEqual(makePdf());
+    });
+
+    it('a retry downloads only what is missing; the last attempt gives up on the file', async () => {
+      answers['/2.pdf'] = { status: 503, body: '' };
+      const { collect } = makeProcessor();
+      const first = await collect(payload());
+      expect(first._unsafeUnwrapErr()).toMatchObject({ kind: 'retryable' });
+      expect(first._unsafeUnwrapErr().message).toBe('1 documents are missing: HTTP 503');
+      expect(requested).toEqual(['/1.pdf', '/2.pdf']);
+      expect(await documents()).toMatchObject([
+        { protection_status: 'readable' },
+        { protection_status: null },
+      ]);
+
+      expect((await collect(payload(), 5)).isOk()).toBe(true);
+      expect(requested).toEqual(['/1.pdf', '/2.pdf', '/2.pdf']);
+      expect(await documents()).toMatchObject([
+        { protection_status: 'readable' },
+        { protection_status: 'failed', ...nothing },
+      ]);
+    });
+
+    it('a portal on hold is not asked, and its files are never marked failed', async () => {
+      const { collect, siteLimiter } = makeProcessor();
+      siteLimiter.rateLimited(portal.url, 60 * 60_000);
+      const result = await collect(payload(), 5);
+      expect(result._unsafeUnwrapErr()).toMatchObject({ kind: 'retryable' });
+      expect(requested).toEqual([]);
+      expect(await documents()).toMatchObject([
+        { protection_status: null },
+        { protection_status: null },
+      ]);
+    });
+
+    it('a storage failure is retried and marks nothing', async () => {
+      const { collect, store } = makeProcessor();
+      store.put = () => Promise.reject(new Error('storage is down'));
+      await expect(collect(payload(), 5)).rejects.toThrow('storage is down');
+      expect(await documents()).toMatchObject([
+        { protection_status: null },
+        { protection_status: null },
+      ]);
+    });
   });
 });

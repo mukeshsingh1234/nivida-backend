@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import nock from 'nock';
 
 import type { PluginSource } from '../../../../../src/modules/collector/plugins/plugin';
-import { SiteLimiter } from '../../../../../src/modules/collector/plugins/site-limiter';
+import { SiteLimiter } from '../../../../../src/shared/http/site-limiter';
 import { createWebsitePlugin } from '../../../../../src/modules/collector/plugins/website';
 
 const FIXTURES = join(__dirname, '../../../../fixtures/collector/synthetic');

@@ -193,6 +193,7 @@ Built so far:
 
 * **Intake** (`processor.service.ts`): the module subscribes to tender.collected. A new tender is saved as received, with version 1, its document URLs, its source and the first history row, in one transaction. nivida\_processor\_tenders\_total counts new and rejected.
 * **Normalize** (`stages/normalize.ts`): spaces cleaned; the closing date read; the state found; the fingerprint computed.
+* **Download documents** (`stages/download-documents.ts`, `stages/inspect-file.ts`, `stages/pdf.ts`): every document is downloaded, inspected and stored in object storage; tender\_documents gets the protection status, path, SHA-256 and size. nivida\_processor\_stage\_duration\_seconds records the stage download.
 * **Tender states** (`tender-status.ts`, changeStatus in the service): every move of the Transitions table.
 
 Rules the code adds to the design:
@@ -204,7 +205,19 @@ Rules the code adds to the design:
 * **Changed after received.** Amendments are not built yet. Such a job goes to the dead letter queue with "amendments are not built yet", so the change is kept and can be replayed.
 * A payload that is not valid, or an unknown source, is a permanent error.
 
-Not built yet: stages 4 to 8 (documents, text, AI, embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
+How documents are downloaded:
+
+* **One request rate per portal.** Downloads go through the same SiteLimiter as the collector ([collector](collector.md)), one file after the other. A file waits at most 1 minute for its turn, and a job stops downloading after 4 minutes and goes on in its next attempt, so it ends well before the queue's 10-minute lease.
+* **Links are not trusted.** Only http and https to public IP addresses are allowed. The address is checked when the connection is made, on every redirect, so a link on a portal cannot reach our own network. Limits: 50 MB a file, 2 minutes a download, 5 redirects.
+* **The bytes decide the type**, not the content type the portal sends: PDF, ZIP, or a web page. A web page with a password field, and HTTP 401 or 403, is login\_required. Any other web page or unknown format (also Word and Excel for now) is failed.
+* **PDFs are opened in a worker thread** with a limit of 60 seconds and 512 MB, because a broken or hostile file must not stop the server. A PDF encrypted with an empty password opens for everyone and is readable. A ZIP is protected when any entry is encrypted; the PDFs inside a ZIP are not opened yet.
+* **Storage.** The original file is kept as documents/\<sha256\>, so the same file is stored once. Protected and unreadable files are kept too; web pages are not. Files are encrypted at rest by the storage (S3\_ENCRYPTION=AES256, the default).
+* **Retries.** Each result is saved at once, so a retry downloads only what is missing. Timeouts, HTTP 408, 429 and 5xx are retried; after the 5th attempt the document is failed. A file the portal was never asked for (site on hold, server stopping) is not marked failed; that job goes to the dead letter queue.
+* A tender with documents saved before this stage existed gets them when its job is replayed or its row on the portal changes.
+
+Passwords published in a notice are not used yet: such a file is protected.
+
+Not built yet: stages 5 to 8 (text, AI, embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
 
 ## Related
 

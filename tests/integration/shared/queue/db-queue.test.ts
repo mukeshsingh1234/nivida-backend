@@ -154,7 +154,11 @@ describe('DbQueue on PostgreSQL', () => {
     await waitFor(() => matcher.seen.length === 1 && notifier.seen.length === 1, {
       what: 'both groups',
     });
-    expect((await jobs()).map((row) => row.status)).toEqual(['done', 'done']);
+    // The handlers have run; the queue writes done just after that.
+    await waitFor(async () => (await jobs()).every((row) => row.status === 'done'), {
+      what: 'both jobs done',
+    });
+    expect(await jobs()).toHaveLength(2);
   });
 
   it('retries a failing job with back-off and keeps the last error', async () => {
