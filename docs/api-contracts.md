@@ -34,7 +34,7 @@ This document lists every endpoint with its request, response, status codes and 
 | OTP\_INVALID | 400 | The code is wrong or has expired. Request a new one. | Wrong code, or older than 10 minutes |
 | OTP\_LOCKED | 429 | Too many wrong codes. Try again in 15 minutes. | 5 wrong codes in a row |
 | RATE\_LIMITED | 429 | Too many requests. Please wait a minute and try again. | express-rate-limit; Retry-After header is set |
-| CHANNEL\_EXISTS | 409 | This channel is already added. | Same type added twice |
+| CHANNEL\_EXISTS | 409 | This channel is already added. | A type that is already added and verified |
 | PHONE\_TAKEN | 409 | This mobile number is already used by another account. | PATCH /me with a phone another user has (users.phone is unique) |
 | CHANNEL\_CODE\_INVALID | 400 | That code didn't match. Check the latest message we sent. | Wrong channel verification code |
 | FEEDBACK\_LINK\_INVALID | 410 | This link has expired. Open the tender in Nivida to give feedback. | Feedback token expired or changed |
@@ -149,7 +149,9 @@ GET /me/channels  200
 POST /me/channels
 { "type": "whatsapp", "address": "+919876543210" }      type: email | whatsapp
 201 Created -> { "id": 32, "type": "whatsapp", "verified": false, "enabled": false }
-(a 6-digit code is sent on that channel)
+(a 6-digit code is sent on that channel; it works for 10 minutes and for 5 wrong tries)
+Posting an unverified type again replaces its address and sends a new code (same id, 201).
+At most 5 codes per user per hour.
 
 POST /me/channels/32/verify   { "code": "551023" }
 200 OK -> { "id": 32, "verified": true, "enabled": true }
@@ -171,6 +173,8 @@ Errors
 409 CHANNEL_EXISTS         "This channel is already added."
 400 CHANNEL_CODE_INVALID   "That code didn't match. Check the latest message we sent."
 422 VALIDATION_ERROR       "Enter a valid WhatsApp number."
+422 VALIDATION_ERROR       "WhatsApp alerts are not available yet. Choose email."   (field type, until a provider is set up)
+429 RATE_LIMITED           "Too many codes requested. Try again after an hour."   (POST)
 422 VALIDATION_ERROR       "Verify this channel before turning alerts on."   (PATCH enabled: true, field enabled)
 ```
 

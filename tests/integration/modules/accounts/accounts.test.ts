@@ -529,3 +529,91 @@ describe('alert channels', () => {
     ).rejects.toThrow(/check constraint/);
   });
 });
+
+describe('adding and verifying a channel', () => {
+  const ADDRESS = 'alerts@sharmabuilders.in';
+  const add = (app: ReturnType<typeof makeApp>, cookie: string[], body: object) =>
+    request(app).post(api('/me/channels')).set('Cookie', cookie).send(body);
+  const verify = (app: ReturnType<typeof makeApp>, cookie: string[], code: string, id = 1) =>
+    request(app)
+      .post(api(`/me/channels/${id}/verify`))
+      .set('Cookie', cookie)
+      .send({ code });
+
+  it('sends a code, turns the channel on with it, and removes the channel', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    const added = await add(app, cookie, { type: 'email', address: ` ${ADDRESS.toUpperCase()} ` });
+    expect(added.status).toBe(201);
+    expect(added.body).toEqual({ id: 1, type: 'email', verified: false, enabled: false });
+
+    const verified = await verify(app, cookie, mailer.lastCodeFor(ADDRESS));
+    expect(verified.body).toEqual({ id: 1, verified: true, enabled: true });
+    const again = await add(app, cookie, { type: 'email', address: 'x@example.com' });
+    expect([again.status, again.body.error.code]).toEqual([409, 'CHANNEL_EXISTS']);
+
+    const remove = () => request(app).delete(api('/me/channels/1')).set('Cookie', cookie);
+    await remove().expect(204);
+    await remove().expect(404);
+  });
+
+  it('adding an unverified channel again corrects the address and replaces the code', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    await add(app, cookie, { type: 'email', address: 'typo@example.com' }).expect(201);
+    const second = await add(app, cookie, { type: 'email', address: ADDRESS }).expect(201);
+    expect(second.body.id).toBe(1);
+    await verify(app, cookie, mailer.lastCodeFor(ADDRESS)).expect(200);
+    const list = await request(app).get(api('/me/channels')).set('Cookie', cookie);
+    expect(list.body.items).toMatchObject([{ address: ADDRESS, verified: true }]);
+  });
+
+  it('refuses a wrong code, an old code and any code after 5 wrong ones', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    await add(app, cookie, { type: 'email', address: ADDRESS }).expect(201);
+    const right = mailer.lastCodeFor(ADDRESS);
+    const wrong = right === '000000' ? '111111' : '000000';
+
+    await db.query(`UPDATE alert_channels SET code_expires_at = now() - interval '1 second'`);
+    expect((await verify(app, cookie, right)).body.error.code).toBe('CHANNEL_CODE_INVALID');
+    await db.query(`UPDATE alert_channels SET code_expires_at = now() + interval '1 minute'`);
+    for (let i = 0; i < 5; i += 1) await verify(app, cookie, wrong).expect(400);
+    await verify(app, cookie, right).expect(400);
+  });
+
+  it("does not reach another user's channel", async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    await add(app, cookie, { type: 'email', address: ADDRESS }).expect(201);
+    const code = mailer.lastCodeFor(ADDRESS);
+    const other = await signIn(app, 'other@example.com');
+    await verify(app, other.cookie, code).expect(404);
+    await request(app).delete(api('/me/channels/1')).set('Cookie', other.cookie).expect(404);
+  });
+
+  it('checks the address, and says that WhatsApp is not ready', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    const details = async (body: object) =>
+      (await add(app, cookie, body)).body.error.details as unknown;
+    expect(await details({ type: 'email', address: 'x' })).toEqual([
+      { field: 'address', message: 'Enter a valid email address.' },
+    ]);
+    expect(await details({ type: 'whatsapp', address: '12' })).toEqual([
+      { field: 'address', message: 'Enter a valid WhatsApp number.' },
+    ]);
+    expect(await details({ type: 'whatsapp', address: '9876543210' })).toEqual([
+      { field: 'type', message: 'WhatsApp alerts are not available yet. Choose email.' },
+    ]);
+    expect(await details({ type: 'sms' })).toMatchObject([{ field: 'type' }]);
+  });
+
+  it('allows 5 codes per user per hour', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    const body = { type: 'email', address: ADDRESS };
+    for (let i = 0; i < 5; i += 1) await add(app, cookie, body).expect(201);
+    await add(app, cookie, body).expect(429);
+  });
+});
