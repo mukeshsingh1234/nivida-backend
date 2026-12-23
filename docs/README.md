@@ -4,6 +4,7 @@ Start with [architecture.md](architecture.md), the root High Level Design. Then 
 
 | Document | What it covers |
 | :---- | :---- |
+| [project-status.md](project-status.md) | What is built, what was checked and what is left |
 | [architecture.md](architecture.md) | Root document: the whole system at a high level |
 | [backend-lld.md](backend-lld.md) | How the backend is built: folders, layers, queue, REST API summary, testing, phases |
 | [modules/collector.md](modules/collector.md) | Collector module: sources, plugins, bot detection |

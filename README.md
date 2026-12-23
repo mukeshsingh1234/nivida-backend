@@ -1,11 +1,12 @@
 # nivida-backend
 
-Backend for **Nivida**, a tender alert platform: it collects government tenders from public portals, reads them and their documents with AI, matches them to the businesses they fit, and sends alerts on WhatsApp and email that get better with user feedback.
+Backend for **Nivida**, a tender alert platform: it collects government tenders from public portals, reads them and their documents with AI, matches them to the businesses they fit, and sends email alerts (WhatsApp is planned) that get better with user feedback.
 
 This is a modular monolith in TypeScript (Node.js 22, Express 5, PostgreSQL 16 + pgvector). The web app lives in the separate repo `nivida-frontend`.
 
 ## Documents
 
+- [Project status](docs/project-status.md): the project in short, what is built and what is left
 - [High Level Design](docs/architecture.md): root document, the whole system
 - [Backend Low Level Design](docs/backend-lld.md): how this repo is built
 - Modules: [collector](docs/modules/collector.md), [processor](docs/modules/processor.md), [matcher](docs/modules/matcher.md), [notifier](docs/modules/notifier.md), [accounts](docs/modules/accounts.md)
@@ -27,6 +28,8 @@ npm run dev                   # API on http://localhost:4000, metrics on http://
 
 Scanned pages are read by the OCR service. Start it with `docker compose --profile ocr up -d --build` (the first build downloads about 500 MB; it may use up to 2 GB of memory) and set `OCR_URL=http://localhost:8868` in `.env`.
 
+Tenders are read by Claude: set `ANTHROPIC_API_KEY` in `.env` (each call costs money). Without it the app runs, but no tender is shown to users.
+
 Check it: `curl localhost:4000/health` returns `{"status":"ok","db":"ok","version":"0.0.0-dev"}`.
 
 Sign in locally: `POST /api/v1/auth/otp/request` with `{"email": "you@example.com"}`, read the code in Mailpit (http://localhost:8025), then `POST /api/v1/auth/otp/verify` with the email and code. To make yourself admin: `UPDATE users SET role = 'admin' WHERE email = 'you@example.com';`
@@ -46,4 +49,4 @@ To run the app itself in Docker as well: `docker compose --profile app up -d --b
 
 ## Status
 
-Phase 1 — Foundation: done and approved (project setup, queue, accounts). Now: Phase 2 — Collection.
+The main flow is built: login, collection, documents, OCR, AI, recommendations, feedback, email alerts and admin pages. It has not run on live portals or with the real AI yet, and it is not deployed. [Project status](docs/project-status.md) lists what is built, what was checked and what is left.
