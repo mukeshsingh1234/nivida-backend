@@ -4,7 +4,7 @@ import type { Result } from '../../../shared/utils/result';
 import type { TenderAi } from '../processor.types';
 import { buildPrompt, SYSTEM_PROMPT } from './ai-prompt';
 import type { AiInput } from './ai-prompt';
-import { AI_SCHEMA_VERSION, aiAnswerJsonSchema, aiAnswerSchema, FIELD_PATHS } from './ai-schema';
+import { AI_SCHEMA_VERSION, aiAnswerJsonSchema, aiAnswerSchema, fromProvider } from './ai-schema';
 import type { AiAnswer } from './ai-schema';
 import { PAGE_BREAK } from './extract-text';
 import { parsePortalDate, stateOf } from './normalize';
@@ -38,7 +38,7 @@ export async function aiExtract(
   });
   if (answer.isErr()) return err(answer.error);
   const { json, model, inputTokens, outputTokens } = answer.value;
-  const { ai, pointsDropped } = checkAnswer(json, input);
+  const { ai, pointsDropped } = checkAnswer(fromProvider(json), input);
   return ok({
     ai: { ...ai, model },
     usage: { inputTokens, outputTokens },
@@ -47,7 +47,7 @@ export async function aiExtract(
   });
 }
 
-/** Turns the raw answer into what is stored. Anything that does not fit is left out. */
+/** Turns an answer in the shape of aiAnswerSchema into what is stored. Anything that does not fit is left out. */
 export function checkAnswer(
   json: unknown,
   input: Pick<AiInput, 'texts' | 'documentsLocked'>,
@@ -61,7 +61,8 @@ export function checkAnswer(
   const confidence: Record<string, number> = {};
   const sourcePages: Record<string, number> = {};
   for (const { field, confidence: sure, page } of evidence.filter(present)) {
-    if (!FIELD_PATHS.has(field)) continue;
+    // Nothing is known about a value that did not pass the checks.
+    if (valueAt(groups, field) === null) continue;
     confidence[field] = sure;
     if (page !== null) sourcePages[field] = page;
   }
@@ -134,6 +135,13 @@ const cut = (text: string, max: number) =>
 const isoDate = (text: string | null) =>
   text === null ? null : (parsePortalDate(text)?.toISOString() ?? null);
 const toDate = (iso: string | null) => (iso === null ? null : new Date(iso));
+
+/** The value of a field path, or null when there is none. */
+function valueAt(groups: Record<string, unknown>, path: string): unknown {
+  const [name, field] = path.split('.') as [string, string?];
+  const group = groups[name] as Record<string, unknown> | undefined;
+  return (field === undefined ? undefined : group?.[field]) ?? null;
+}
 
 /** The one value all entries agree on; null when one is missing or they differ. */
 function only(values: (string | null)[]): string | null {

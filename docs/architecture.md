@@ -435,7 +435,7 @@ erDiagram
 
 The LLM reads the important parts of the tender documents and must return one JSON object in the shape below. The processor validates it with a zod schema. A value the AI cannot find, or one that does not fit the schema, is stored as null; we never let it guess. Every field also gets a confidence value and the page it came from, so the web app can show low-confidence values with a warning and a user can check the source.
 
-The AI itself returns confidence and pages as one list, evidence (field, confidence, page), because some providers do not accept free keys in an answer schema; the processor turns it into the two maps. documents\_locked is set by the processor, not by the AI.
+The AI itself returns a list with only the fields it found (field, value, confidence, page), because providers limit how many values of an answer schema may be null and do not accept free keys; the processor turns the list into the shape below. documents\_locked is set by the processor, not by the AI.
 
 The fields are grouped by what a contractor looks at when deciding whether to bid. Most of them are optional, because many tenders (especially notice-only or locked ones) do not have them.
 

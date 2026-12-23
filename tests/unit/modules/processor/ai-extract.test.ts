@@ -2,8 +2,9 @@ import { aiExtract, checkAnswer } from '../../../../src/modules/processor/stages
 import { buildPrompt } from '../../../../src/modules/processor/stages/ai-prompt';
 import {
   aiAnswerJsonSchema,
-  aiAnswerSchema,
+  FIELD_GUIDE,
   FIELD_PATHS,
+  fromProvider,
 } from '../../../../src/modules/processor/stages/ai-schema';
 import { LlmError } from '../../../../src/shared/ai/llm.client';
 import type { LlmRequest } from '../../../../src/shared/ai/llm.client';
@@ -116,7 +117,10 @@ describe('checkAnswer', () => {
 
   it('turns evidence into confidence and pages of known fields', () => {
     const fields = fieldsOf({
+      money: { emd_inr: 49000, tender_fee_inr: 500 },
+      work: { category: 'road' },
       evidence: [
+        { field: 'money.estimated_value_inr', confidence: 1, page: 1 }, // has no value
         { field: 'money.emd_inr', confidence: 0.9, page: 1 },
         { field: 'work.category', confidence: 0.4, page: null },
         { field: 'made.up', confidence: 1, page: 1 },
@@ -128,25 +132,75 @@ describe('checkAnswer', () => {
   });
 });
 
-describe('the JSON Schema for the provider', () => {
-  it('requires every key, allows no others and has no defaults', () => {
+describe('the provider answer', () => {
+  it('has a schema that providers accept: all keys required, no others, nothing nullable', () => {
     const objects: Record<string, unknown>[] = [];
     const visit = (value: unknown): void => {
       if (typeof value !== 'object' || value === null) return;
+      if ('type' in value) expect(typeof value.type).toBe('string');
       if ('properties' in value) objects.push(value);
-      expect(value).not.toHaveProperty('default');
+      for (const key of ['default', 'anyOf', 'oneOf', 'minimum', 'maximum']) {
+        expect(value).not.toHaveProperty(key);
+      }
       Object.values(value).forEach(visit);
     };
     visit(aiAnswerJsonSchema);
-    expect(objects.length).toBeGreaterThan(10);
+    expect(objects).toHaveLength(6);
     for (const object of objects) {
       expect(object.additionalProperties).toBe(false);
       expect(object.required).toEqual(Object.keys(object.properties as object));
     }
-    expect(Object.keys(aiAnswerJsonSchema.properties as object)).toEqual(
-      Object.keys(aiAnswerSchema.shape),
-    );
+  });
+
+  it('knows every field with one value, and lists are not among them', () => {
+    expect(FIELD_PATHS.size).toBe(39);
     expect(FIELD_PATHS.has('eligibility.min_turnover_inr')).toBe(true);
+    expect(FIELD_PATHS.has('work.keywords')).toBe(false);
+    expect(FIELD_GUIDE).toContain('- identity.tender_type: open | limited | single | global');
+    expect(FIELD_GUIDE).toContain('- money.price_variation: true | false');
+    expect(FIELD_GUIDE).toContain('- money.estimated_value_inr: number (Rupees; 1 lakh');
+  });
+
+  it('is turned into the stored shape', () => {
+    const entry = (field: string, value: unknown) => ({ field, value, confidence: 0.8, page: 1 });
+    const fields = fieldsOf(
+      fromProvider({
+        fields: [
+          entry('money.estimated_value_inr', 'Rs. 24,50,000'),
+          entry('money.estimated_value_inr', '1'), // only the first counts
+          entry('money.emd_inr', 'about 5000'),
+          entry('money.price_variation', 'FALSE'),
+          entry('identity.tender_type', 'Open'),
+          entry('identity.division', 'Vikasnagar'),
+          entry('made.up', 'x'),
+          { ...entry('contact.phone', '0135'), page: 0 },
+          'broken',
+        ],
+        keywords: ['road'],
+        locations: [{ state: 'Uttarakhand', district: '', block: '', village: '', site_text: '' }],
+        required_certificates: ['GST'],
+        documents_to_submit: ['PAN card'],
+      }),
+    );
+    expect(fields).toMatchObject({
+      money: { estimated_value_inr: 2450000, emd_inr: null, price_variation: false },
+      identity: { tender_type: 'open', division: 'Vikasnagar' },
+      work: { keywords: ['road'], locations: [{ state: 'Uttarakhand', district: null }] },
+      eligibility: { required_certificates: ['GST'] },
+      submission: { documents_to_submit: ['PAN card'] },
+    });
+    expect(Object.keys(fields.confidence!)).toEqual([
+      'money.estimated_value_inr',
+      'money.price_variation',
+      'identity.tender_type',
+      'identity.division',
+      'contact.phone',
+    ]);
+    expect(fields.source_pages).not.toHaveProperty(['contact.phone']);
+  });
+
+  it.each([null, 'text', [], { fields: 'x', keywords: 3 }])('%j does not throw', (json) => {
+    expect(checkAnswer(fromProvider(json), input).ai.summary).toBeNull();
   });
 });
 

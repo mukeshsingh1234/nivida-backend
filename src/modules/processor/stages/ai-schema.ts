@@ -105,16 +105,120 @@ export const aiAnswerSchema = z.object({
 
 export type AiAnswer = z.infer<typeof aiAnswerSchema>;
 
-/** Every field path that evidence may name. */
-export const FIELD_PATHS: ReadonlySet<string> = new Set(
+type FieldKind = { type: 'string' | 'number' | 'boolean'; options?: string[]; hint?: string };
+
+/** Every field that holds one value, by path. Lists have their own place in the answer. */
+const SINGLE_FIELDS = new Map<string, FieldKind>(
   Object.entries(groups).flatMap(([name, type]) =>
-    Object.keys(type.def.innerType.shape).map((field) => `${name}.${field}`),
+    Object.entries(type.def.innerType.shape).flatMap(([field, fieldType]) => {
+      const schema = z.toJSONSchema(fieldType);
+      if (schema.type === 'array') return [];
+      // zod writes a nullable type as anyOf, or as a list of types.
+      const value = schema.anyOf?.find((option) => option.type !== 'null') ?? schema;
+      const kind = ([value.type].flat() as string[]).find((name) => name !== 'null');
+      const hint = schema.description ?? value.description;
+      return [
+        [
+          `${name}.${field}`,
+          {
+            type: kind as FieldKind['type'],
+            ...(value.enum ? { options: value.enum as string[] } : {}),
+            ...(hint ? { hint } : {}),
+          },
+        ] as const,
+      ];
+    }),
   ),
 );
 
-/** The JSON Schema for the AI provider: every key required, no other keys, no defaults. */
-export const aiAnswerJsonSchema: Record<string, unknown> = z.toJSONSchema(aiAnswerSchema, {
-  override: ({ jsonSchema }) => {
-    delete jsonSchema.default;
-  },
+export const FIELD_PATHS: ReadonlySet<string> = new Set(SINGLE_FIELDS.keys());
+
+/** One line per field for the prompt. */
+export const FIELD_GUIDE = [...SINGLE_FIELDS]
+  .map(([path, { type, options, hint }]) => {
+    const kind = options ? options.join(' | ') : type === 'boolean' ? 'true | false' : type;
+    return `- ${path}: ${kind}${hint ? ` (${hint})` : ''}`;
+  })
+  .join('\n');
+
+/**
+ * What the AI is asked to return. It lists only the fields it found, because providers limit how
+ * many values of a schema may be null (Claude Haiku 5.5: 16, and the model has about 40).
+ */
+const providerAnswerSchema = z.object({
+  fields: z.array(
+    z.object({
+      field: z.enum([...SINGLE_FIELDS.keys()]),
+      value: z.string(),
+      confidence: z.number().describe('0 to 1'),
+      page: z.number().describe('Page number; 0 when not known'),
+    }),
+  ),
+  keywords: z.array(z.string()).describe('3 to 8 terms that describe the work'),
+  scope_items: z.array(z.object({ item: z.string(), quantity: z.string() })),
+  locations: z
+    .array(
+      z.object({
+        state: z.string(),
+        district: z.string(),
+        block: z.string(),
+        village: z.string(),
+        site_text: z.string(),
+      }),
+    )
+    .describe('One entry per site'),
+  required_certificates: z.array(z.string()),
+  documents_to_submit: z.array(z.string()),
+  notable_points: z.array(
+    z.object({ title: z.string(), detail: z.string(), source_quote: z.string() }),
+  ),
+  other_facts: z.array(z.object({ label: z.string(), value: z.string(), page: z.number() })),
+  summary: z.string().describe('3 to 4 lines in simple English'),
 });
+
+export const aiAnswerJsonSchema: Record<string, unknown> = z.toJSONSchema(providerAnswerSchema);
+
+/** Puts the provider's answer in the shape of aiAnswerSchema, which then checks every value. */
+export function fromProvider(json: unknown): Record<string, unknown> {
+  const raw = isObject(json) ? json : {};
+  const values: Record<string, Record<string, unknown>> = {};
+  const evidence: unknown[] = [];
+  for (const entry of Array.isArray(raw.fields) ? (raw.fields as unknown[]) : []) {
+    if (!isObject(entry) || typeof entry.field !== 'string') continue;
+    const kind = SINGLE_FIELDS.get(entry.field);
+    const [name, field] = entry.field.split('.') as [string, string];
+    if (!kind || values[name]?.[field] !== undefined) continue;
+    (values[name] ??= {})[field] = toKind(entry.value, kind);
+    evidence.push(entry);
+  }
+  return {
+    ...values,
+    work: {
+      ...values.work,
+      keywords: raw.keywords,
+      scope_items: raw.scope_items,
+      locations: raw.locations,
+    },
+    eligibility: { ...values.eligibility, required_certificates: raw.required_certificates },
+    submission: { ...values.submission, documents_to_submit: raw.documents_to_submit },
+    summary: raw.summary,
+    notable_points: raw.notable_points,
+    other_facts: raw.other_facts,
+    evidence,
+  };
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function toKind(value: unknown, { type, options }: FieldKind): unknown {
+  if (typeof value !== 'string') return value;
+  const plain = value.trim().toLowerCase();
+  if (options) return plain; // providers may change the capitals of a fixed value
+  if (type === 'boolean') return plain === 'true' ? true : plain === 'false' ? false : null;
+  if (type === 'number') {
+    const digits = plain.replace(/^(rs\.?|inr|₹)\s*/, '').replaceAll(',', '');
+    return /^\d+(\.\d+)?$/.test(digits) ? Number(digits) : null;
+  }
+  return value;
+}

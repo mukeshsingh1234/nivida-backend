@@ -349,9 +349,12 @@ describe('processor on PostgreSQL', () => {
     }
     const answer = {
       summary: 'Road work near Kalsi.',
-      work: { locations: [{ state: 'Uttar Pradesh', district: 'Dehradun' }] },
-      money: { estimated_value_inr: 2450000.5, emd_inr: 49000 },
-      dates: { bid_submission_end: '2027-01-15T15:00:00+05:30' },
+      locations: [{ state: 'Uttar Pradesh', district: 'Dehradun' }],
+      fields: [
+        ['money.estimated_value_inr', '2450000.50'],
+        ['money.emd_inr', '49000'],
+        ['dates.bid_submission_end', '2027-01-15T15:00:00+05:30'],
+      ].map(([field, value]) => ({ field, value, confidence: 0.9, page: 1 })),
     };
     const aiRows = async () =>
       (await db.query('SELECT summary, schema_version, model FROM tender_ai')).rows as unknown[];
