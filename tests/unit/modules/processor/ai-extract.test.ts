@@ -238,6 +238,8 @@ describe('buildPrompt', () => {
 describe('aiExtract', () => {
   const tender = { ...input, title: 'Road', organisation: 'PWD', closingAt: null };
 
+  const usage = { inputTokens: 10, outputTokens: 2, costInr: 0.5 };
+
   it('asks once and returns the checked answer with its usage', async () => {
     const requests: LlmRequest[] = [];
     const result = await aiExtract(
@@ -245,7 +247,7 @@ describe('aiExtract', () => {
         completeJson: (request) => {
           requests.push(request);
           const json = { summary: 'Short.' };
-          return Promise.resolve(ok({ json, model: 'fake-1', inputTokens: 10, outputTokens: 2 }));
+          return Promise.resolve(ok({ json, model: 'fake-1', usage }));
         },
       },
       tender,
@@ -254,7 +256,7 @@ describe('aiExtract', () => {
     expect(requests[0]!.schema).toBe(aiAnswerJsonSchema);
     expect(result._unsafeUnwrap()).toMatchObject({
       ai: { summary: 'Short.', model: 'fake-1', schemaVersion: 2 },
-      usage: { inputTokens: 10, outputTokens: 2 },
+      usage,
     });
   });
 

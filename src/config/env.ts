@@ -39,6 +39,17 @@ const envSchema = z.object({
   S3_ACCESS_KEY_ID: z.string({ error: 'is required' }).min(1, 'is required'),
   S3_SECRET_ACCESS_KEY: z.string({ error: 'is required' }).min(1, 'is required'),
   S3_ENCRYPTION: z.enum(['AES256', 'none'], { error: 'must be AES256 or none' }).default('AES256'),
+  // Empty or missing: the AI stage is switched off.
+  ANTHROPIC_API_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+  AI_MODEL: z
+    .enum(['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'], {
+      error: 'must be claude-haiku-5-5, claude-sonnet-5-6 or claude-opus-5-6',
+    })
+    .default('claude-haiku-5-5'),
+  AI_USD_TO_INR: z.coerce.number().positive().default(90),
   QUEUE_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(2000),
   QUEUE_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(5),
   APP_VERSION: z.string().min(1).default('0.0.0-dev'),

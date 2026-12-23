@@ -9,26 +9,36 @@ export type LlmRequest = {
   schema: Record<string, unknown>;
 };
 
+export type LlmUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  /** An estimate, for the budget alert. */
+  costInr: number;
+};
+
 export type LlmAnswer = {
   /** Parsed JSON. Not trusted: the caller validates it. */
   json: unknown;
   /** The model that answered. */
   model: string;
-  inputTokens: number;
-  outputTokens: number;
+  usage: LlmUsage;
 };
 
 /** The reasons of nivida_ai_extraction_failures_total. */
 export type LlmFailure = 'bad_json' | 'timeout' | 'refused' | 'unavailable';
 
 export class LlmError extends Error {
+  /** Set when the call failed after tokens were used; they are paid for too. */
+  readonly usage?: LlmUsage;
+
   constructor(
     readonly reason: LlmFailure,
     message: string,
-    options: { cause?: unknown } = {},
+    options: { cause?: unknown; usage?: LlmUsage } = {},
   ) {
-    super(message, options);
+    super(message, { cause: options.cause });
     this.name = 'LlmError';
+    if (options.usage) this.usage = options.usage;
   }
 }
 

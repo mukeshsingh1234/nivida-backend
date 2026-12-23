@@ -8,6 +8,7 @@ export type ProcessorMetrics = {
   tenders: Counter<'result'>;
   stageDuration: Histogram<'stage'>;
   aiTokens: Counter<'kind'>;
+  aiCost: Counter;
   aiFailures: Counter<'reason'>;
 };
 
@@ -23,6 +24,11 @@ export function createProcessorMetrics(registry: Registry): ProcessorMetrics {
       name: 'nivida_ai_tokens_total',
       help: 'AI tokens used; kind is input or output',
       labelNames: ['kind'],
+      registers: [registry],
+    }),
+    aiCost: new Counter({
+      name: 'nivida_ai_cost_rupees_total',
+      help: 'Money spent on the AI API, estimated from the tokens used',
       registers: [registry],
     }),
     aiFailures: new Counter({

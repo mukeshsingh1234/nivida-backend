@@ -195,7 +195,12 @@ Built so far:
 * **Normalize** (`stages/normalize.ts`): spaces cleaned; the closing date read; the state found; the fingerprint computed.
 * **Download documents** (`stages/download-documents.ts`, `stages/inspect-file.ts`, `stages/pdf.ts`): every document is downloaded, inspected and stored in object storage; tender\_documents gets the protection status, path, SHA-256 and size. nivida\_processor\_stage\_duration\_seconds records the stage download.
 * **Extract text** (`stages/extract-text.ts`, `stages/pdf.ts`): the text of every readable PDF, and of the PDFs inside a ZIP, is saved in tender\_documents.extracted\_text (stage extract).
-* **AI extraction** (`stages/ai-prompt.ts`, `ai-schema.ts`, `ai-extract.ts`): everything except the provider. The stage works with any LlmClient (`src/shared/ai/llm.client.ts`). None is wired in server.ts yet, so the stage is skipped.
+* **AI extraction** (`stages/ai-prompt.ts`, `ai-schema.ts`, `ai-extract.ts`) works with any LlmClient (`src/shared/ai/llm.client.ts`). The provider is Claude (`claude.client.ts`):
+  * **On or off:** the stage runs only when `ANTHROPIC_API_KEY` is set. Keep it off until scanned PDFs (OCR) and old Hindi fonts are handled: such text cannot be read yet, a tender is sent to the AI once, and its answer is kept.
+  * **Model:** `AI_MODEL`, by default claude-haiku-5-5 with medium effort. The quality is not measured on real tenders yet.
+  * **Answer:** structured outputs make the answer follow the JSON Schema. The AI returns a list with only the fields it found, because Claude Haiku 5.5 allows 16 nullable values in a schema and the model has 39 single fields.
+  * **Limits:** one call takes 2 minutes at most, with the SDK's 2 retries. A refusal is a permanent failure; a timeout, a bad answer or an API error is tried again by the queue.
+  * **Cost:** `nivida_ai_cost_rupees_total` is an estimate: tokens used, the prices in `claude.client.ts` and `AI_USD_TO_INR`. It includes answers that failed. Set a spend limit in the Claude Console too; nothing in the app stops at the daily budget.
 * **Tender states** (`tender-status.ts`, changeStatus in the service): every move of the Transitions table.
 
 Rules the code adds to the design:

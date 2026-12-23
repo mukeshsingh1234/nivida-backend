@@ -1,4 +1,4 @@
-import type { LlmAnswer, LlmClient, LlmError } from '../../../shared/ai/llm.client';
+import type { LlmClient, LlmError, LlmUsage } from '../../../shared/ai/llm.client';
 import { err, ok } from '../../../shared/utils/result';
 import type { Result } from '../../../shared/utils/result';
 import type { TenderAi } from '../processor.types';
@@ -20,7 +20,7 @@ const REPEATS_A_FIELD =
 
 export type AiExtraction = {
   ai: TenderAi;
-  usage: Pick<LlmAnswer, 'inputTokens' | 'outputTokens'>;
+  usage: LlmUsage;
   pagesLeftOut: number;
   pointsDropped: number;
 };
@@ -37,11 +37,11 @@ export async function aiExtract(
     schema: aiAnswerJsonSchema,
   });
   if (answer.isErr()) return err(answer.error);
-  const { json, model, inputTokens, outputTokens } = answer.value;
+  const { json, model, usage } = answer.value;
   const { ai, pointsDropped } = checkAnswer(fromProvider(json), input);
   return ok({
     ai: { ...ai, model },
-    usage: { inputTokens, outputTokens },
+    usage,
     pagesLeftOut,
     pointsDropped,
   });

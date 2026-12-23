@@ -83,7 +83,7 @@ function makeProcessor(llm?: LlmClient) {
   const collect = (jobPayload: ReturnType<typeof payload>, attempt = 1) =>
     service.handleCollected({ payload: jobPayload, attempt });
   const results = () => metrics.registry.getSingleMetricAsString('nivida_processor_tenders_total');
-  return { queue, service, collect, store, siteLimiter, results };
+  return { queue, service, collect, store, siteLimiter, results, registry: metrics.registry };
 }
 
 const payload = (overrides: Record<string, unknown> = {}) => ({
@@ -342,7 +342,13 @@ describe('processor on PostgreSQL', () => {
       const llm: LlmClient = {
         completeJson: (request) => {
           requests.push(request);
-          return Promise.resolve(ok({ json, model: 'fake-1', inputTokens: 100, outputTokens: 20 }));
+          return Promise.resolve(
+            ok({
+              json,
+              model: 'fake-1',
+              usage: { inputTokens: 100, outputTokens: 20, costInr: 0.25 },
+            }),
+          );
         },
       };
       return { llm, requests };
@@ -410,11 +416,18 @@ describe('processor on PostgreSQL', () => {
       ['timeout', 'retryable'],
       ['refused', 'permanent'],
     ] as const)('%s is a %s failure and saves nothing', async (reason, kind) => {
-      const failure = new LlmError(reason, 'no answer');
-      const { collect } = makeProcessor({ completeJson: () => Promise.resolve(err(failure)) });
+      const usage = { inputTokens: 5, outputTokens: 1, costInr: 0.1 };
+      const failure = new LlmError(reason, 'no answer', { usage });
+      const { collect, registry } = makeProcessor({
+        completeJson: () => Promise.resolve(err(failure)),
+      });
       const result = await collect(payload({ document_urls: [] }));
       expect(result._unsafeUnwrapErr()).toMatchObject({ kind });
       expect(await aiRows()).toEqual([]);
+      // Tokens of a failed call are paid for too.
+      const text = await registry.metrics();
+      expect(text).toContain('nivida_ai_cost_rupees_total 0.1');
+      expect(text).toContain(`nivida_ai_extraction_failures_total{reason="${reason}"} 1`);
     });
   });
 });

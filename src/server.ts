@@ -13,6 +13,7 @@ import {
   createWebsitePlugin,
 } from './modules/collector';
 import { createProcessorModule } from './modules/processor';
+import { ClaudeClient } from './shared/ai/claude.client';
 import { createSmtpMailer } from './shared/email/mailer';
 import { SiteLimiter } from './shared/http/site-limiter';
 import { createMetrics } from './shared/metrics/metrics';
@@ -65,7 +66,23 @@ async function main(): Promise<void> {
     encryption: env.S3_ENCRYPTION,
   });
   const siteLimiter = new SiteLimiter();
-  createProcessorModule(db, { queue, registry: metrics.registry, store, siteLimiter });
+  if (!env.ANTHROPIC_API_KEY) logger.warn('AI is off: ANTHROPIC_API_KEY is not set');
+  createProcessorModule(db, {
+    queue,
+    registry: metrics.registry,
+    store,
+    siteLimiter,
+    ...(env.ANTHROPIC_API_KEY
+      ? {
+          llm: new ClaudeClient({
+            apiKey: env.ANTHROPIC_API_KEY,
+            model: env.AI_MODEL,
+            usdToInr: env.AI_USD_TO_INR,
+            metrics,
+          }),
+        }
+      : {}),
+  });
   const collector = createCollectorModule(db, {
     jwtSecret: env.JWT_SECRET,
     queue,
