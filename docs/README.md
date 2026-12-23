@@ -13,5 +13,6 @@ Start with [architecture.md](architecture.md), the root High Level Design. Then 
 | [modules/accounts.md](modules/accounts.md) | Accounts module: login, profile, alert channels |
 | [api-contracts.md](api-contracts.md) | Every endpoint: request, response, status codes, error messages |
 | [metrics-and-alerts.md](metrics-and-alerts.md) | Every Prometheus metric and alert rule |
+| [runbooks/](runbooks/) | One page per alert: what to check first |
 | [duplicate-detection.md](duplicate-detection.md) | Duplicate detection discovery |
 | [coding-guidelines.md](coding-guidelines.md) | How to write code in this repo |
