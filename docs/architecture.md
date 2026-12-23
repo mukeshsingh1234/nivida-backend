@@ -656,7 +656,7 @@ Phase 1 delivers tenders only. Other types are added after the tender product is
 | Database | PostgreSQL 16 + pgvector | Relational data and vector search in one database |
 | Document storage | S3-compatible object storage (SeaweedFS in development) | Cheap storage for large PDFs and ZIPs |
 | Collection | cheerio for HTML, Playwright for JavaScript-only portals, proxy pool and CAPTCHA solving where portals block us | Works on plain and protected portals |
-| Text extraction | pdfjs-dist; PaddleOCR (Baidu, open source) for scanned pages and CAPTCHA images | Text PDFs and scanned PDFs. PaddleOCR reads scanned Hindi and English pages much better than Tesseract. Open decision: run its ONNX models inside Node with onnxruntime-node, or run it as a small Python OCR service next to the app |
+| Text extraction | pdfjs-dist; PaddleOCR (Baidu, open source) for scanned pages and CAPTCHA images | Text PDFs and scanned PDFs. PaddleOCR runs as a small Python service (ocr-service/) next to the app, with the ONNX models inside its image |
 | AI | Claude API (claude-haiku-5-5 by default, behind the LlmClient interface) + embedding model (not chosen yet) | Field extraction, summaries, change notes, embeddings |
 | Alerts | nodemailer (SMTP or Amazon SES), WhatsApp Business API | Reliable email; WhatsApp needs approved templates |
 | Web | Next.js (nivida-frontend) + REST API | Onboarding, dashboard, feedback |

@@ -176,6 +176,7 @@ export class ProcessorService {
         document_id: id,
         pages: extracted.pages,
         pages_without_text: extracted.pagesWithoutText,
+        pages_from_ocr: extracted.pagesFromOcr,
         incomplete: extracted.incomplete,
       });
     }

@@ -34,7 +34,7 @@ nivida-backend/
 │   │   └── migrations/               # 001-extensions.sql, 002-<name>.sql, ...
 │   ├── shared/
 │   │   ├── queue/                    # queue.ts (interface), db-queue.ts (in-process + PostgreSQL)
-│   │   ├── ai/                       # llm.client.ts (interface), claude.client.ts, embedding.client.ts, rate-limiter.ts, cache.ts
+│   │   ├── ai/                       # llm.client.ts (interface), claude.client.ts, ocr.client.ts, embedding.client.ts, rate-limiter.ts, cache.ts
 │   │   ├── storage/                  # object-store.ts (upload, download, encryption)
 │   │   ├── http/                     # site-limiter.ts (one request rate per portal), download.ts, retry-after.ts
 │   │   ├── middleware/               # auth, admin, error, rate-limit, validate-request, request-id, http-metrics
@@ -82,7 +82,8 @@ nivida-backend/
 │   ├── e2e/                          # API-level flows on the full docker stack
 │   └── fixtures/                     # saved portal pages, JSON responses, sample PDFs
 ├── ops/prometheus/                   # alert rules (rules/nivida.yml) and their promtool tests
-├── Dockerfile   docker-compose.yml   # app, postgres (pgvector), storage (SeaweedFS), mailpit
+├── ocr-service/                      # PaddleOCR over HTTP (Python): app.py, Dockerfile, tests
+├── Dockerfile   docker-compose.yml   # app, ocr, postgres (pgvector), storage (SeaweedFS), mailpit
 ├── package.json   tsconfig.json   jest.config.mjs   eslint.config.mjs   .env.example
 └── .github/workflows/ci.yml
 ```

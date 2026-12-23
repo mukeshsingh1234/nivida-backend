@@ -48,7 +48,7 @@ Before starting a task, read `backend-lld.md` and the module document of the mod
 - S3-compatible object storage (SeaweedFS locally) through @aws-sdk/client-s3
 - Claude (default claude-haiku-5-5) through @anthropic-ai/sdk, behind `LlmClient` in `src/shared/ai`
 - jsonwebtoken, bcryptjs, cookie-parser, cors, express-rate-limit, winston, nodemailer, dotenv, prom-client, cron-parser (source schedules)
-- Collection: cheerio, Playwright; PDFs: pdfjs-dist; ZIPs: yauzl; OCR: PaddleOCR (how it runs, ONNX in Node or a Python service, is still open; ask before adding it)
+- Collection: cheerio, Playwright; PDFs: pdfjs-dist; ZIPs: yauzl; OCR: PaddleOCR as a small Python service in `ocr-service/`, behind `OcrClient` in `src/shared/ai`
 - Jest + ts-jest, Supertest, Testcontainers, nock; ESLint; GitHub Actions
 
 Use only the dependencies listed above. Ask before adding a new one.

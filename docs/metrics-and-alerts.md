@@ -53,7 +53,7 @@ These are the same for any Node service. The first group comes free from collect
 | nivida\_queue\_oldest\_pending\_age\_seconds | gauge | topic | Age of the oldest waiting job |
 | nivida\_db\_pool\_connections | gauge | state | Postgres pool: idle, used, waiting |
 | nivida\_db\_query\_duration\_seconds | histogram | operation | Query time; operation is the repository method name |
-| nivida\_external\_requests\_total | counter | target, outcome | Calls to portals, AI API, WhatsApp, email |
+| nivida\_external\_requests\_total | counter | target, outcome | Calls to portals, AI API, OCR service, WhatsApp, email |
 | nivida\_external\_request\_duration\_seconds | histogram | target | How long those calls take |
 
 ## Module metrics
