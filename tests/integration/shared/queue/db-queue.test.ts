@@ -35,7 +35,7 @@ beforeAll(async () => {
   container = await startPostgres();
   db = createDb({ connectionString: container.getConnectionUri(), max: 10 });
   await runMigrations(db, MIGRATIONS);
-  await db.query('CREATE TABLE tenders (id INT PRIMARY KEY)');
+  await db.query('CREATE TABLE test_tenders (id INT PRIMARY KEY)');
 }, 120_000);
 
 afterAll(async () => {
@@ -44,7 +44,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.query('TRUNCATE queue_jobs, tenders');
+  await db.query('TRUNCATE queue_jobs, test_tenders');
   metrics = createMetrics({ version: 't', commit: 't' });
 });
 
@@ -106,12 +106,12 @@ describe('DbQueue on PostgreSQL', () => {
     await queue.start();
 
     await withTransaction(db, async (tx) => {
-      await tx.query('INSERT INTO tenders VALUES (1)');
+      await tx.query('INSERT INTO test_tenders VALUES (1)');
       await queue.publish('tender.created', payload(1), tx);
       return err('rolled back on purpose');
     });
     await withTransaction(db, async (tx) => {
-      await tx.query('INSERT INTO tenders VALUES (2)');
+      await tx.query('INSERT INTO test_tenders VALUES (2)');
       await queue.publish('tender.created', payload(2), tx);
       return ok(undefined);
     });

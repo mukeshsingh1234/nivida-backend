@@ -52,9 +52,12 @@ nivida-backend/
 │   │   │   └── plugins/                 # plugin.ts, registry.ts, website.ts, classifier.ts, http.ts, site-limiter.ts, site-request.ts, api-json.ts; browser later
 │   │   ├── processor/             # Tender Processor
 │   │   │   ├── processor.router.ts      # tender detail and save APIs
-│   │   │   ├── processor.service.ts     # pipeline runner, amendment check, versions
-│   │   │   ├── processor.repository.ts  # tenders, versions, documents, tender_ai
-│   │   │   └── stages/                  # normalize, identify, amendment, download,
+│   │   │   ├── processor.service.ts     # tender.collected handler, changeStatus; later pipeline runner, amendments
+│   │   │   ├── processor.repository.ts  # tenders, sources, versions, documents, history; later tender_ai
+│   │   │   ├── processor.schemas.ts     # tender.collected payload (zod)
+│   │   │   ├── processor.metrics.ts     # processor metrics of metrics-and-alerts.md
+│   │   │   ├── tender-status.ts         # the allowed moves between tender states
+│   │   │   └── stages/                  # normalize.ts; later identify, amendment, download,
 │   │   │                                # extract-text, ai-extract, embed, save-publish
 │   │   ├── matcher/                   # Matching, recommendation, feedback
 │   │   │   ├── matcher.router.ts        # recommendations, feedback, /f/:token
