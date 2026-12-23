@@ -225,6 +225,8 @@ How text is read:
 * **Limits:** 2 minutes and 5 million characters a document; in a ZIP 50 PDFs of up to 50 MB each, unpacked in memory. What was read before a limit is kept, and the log says what was left out. Other files in a ZIP, ZIPs inside a ZIP and PDFs with a password inside a ZIP are left out.
 * **Old Hindi fonts.** PDFs typed in fonts such as Kruti Dev show Hindi but hold Latin letters, so their text is unreadable. This is not detected yet; it must be solved before the AI stage uses the text, for example by reading such pages with OCR.
 
+To see what is read from real files, without a database: `npm run check:documents -- <file or folder>`. A Hindi PDF with 0 Hindi letters uses an old font.
+
 Not built yet: OCR and stages 6 to 8 (AI, embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
 
 ## Related
