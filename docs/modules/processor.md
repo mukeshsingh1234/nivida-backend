@@ -185,6 +185,27 @@ const pipeline: Stage[] = [normalize, identify, amendmentCheck, downloadDocument
 
 TenderContext carries the raw tender, the existing tender (if any), documents, extracted text, AI fields and vector. A stage returns "stop" when the tender needs no more work (for example, an unchanged tender already seen). Each stage is unit tested alone. PDF text is read with pdfjs-dist and scanned pages with PaddleOCR (see Technology Choices in the [High Level Design](../architecture.md) for how it runs).
 
+## Tables and Build Status
+
+tenders, tender\_sources, tender\_versions, tender\_documents and tender\_status\_history (migration 008-processor-tenders.sql) belong to this module; see the data model in [architecture.md](../architecture.md). tender\_ai comes with the AI stages.
+
+Built so far:
+
+* **Intake** (`processor.service.ts`): the module subscribes to tender.collected. A new tender is saved as received, with version 1, its document URLs, its source and the first history row, in one transaction. nivida\_processor\_tenders\_total counts new and rejected.
+* **Normalize** (`stages/normalize.ts`): spaces cleaned; the closing date read; the state found; the fingerprint computed.
+* **Tender states** (`tender-status.ts`, changeStatus in the service): every move of the Transitions table.
+
+Rules the code adds to the design:
+
+* **Dates.** Portals write the day first (30-Dec-2026 03:00 PM, 06/01/2027 11:00) or ISO. Without a time zone a date is IST. Without a time it is the end of that day in India, so a tender is never closed too early. A date that cannot be read is stored as null and logged, never guessed.
+* **State.** The state code (UK, UP, as in the API) of the one state the organisation's name contains. Central bodies and names with two states get null until the AI stage reads the location.
+* **Fingerprint.** SHA-256 of title, organisation and value without case, spaces and punctuation; the value is empty until it is known. It is only stored. Tenders of two sources are **not** merged on it: many different tenders share a short title and a department, and [duplicate detection](../duplicate-detection.md) puts keeping tenders apart first.
+* **Seen again.** An unchanged tender only moves tender\_sources.last\_seen\_at. A tender that changed while it is still received is updated in place, because no user has seen it. A job older than last\_seen\_at is ignored, so a late retry cannot bring old data back.
+* **Changed after received.** Amendments are not built yet. Such a job goes to the dead letter queue with "amendments are not built yet", so the change is kept and can be replayed.
+* A payload that is not valid, or an unknown source, is a permanent error.
+
+Not built yet: stages 4 to 8 (documents, text, AI, embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
+
 ## Related
 
 * Duplicate detection (identify stage): [duplicate detection](../duplicate-detection.md)

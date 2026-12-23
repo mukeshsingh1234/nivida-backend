@@ -111,7 +111,7 @@ We will start with a layered check inside the processor's dedupe stage. Each ste
 The weights and thresholds above are a starting guess and will be replaced by whatever the sweep in C.4 shows. Two small tables support this:
 
 ```
-* **tender_sources:** (tender_id, portal, portal_tender_id, url, first_seen_at). One tender can have many sources, so alerts and the tender page can show every portal it is on.
+* **tender_sources:** (tender_id, source_id, external_id, url, first_seen_at, last_seen_at), built in migration 008. One tender can have many sources, so alerts and the tender page can show every portal it is on.
 * **duplicate_candidates:** (tender_a, tender_b, score, reasons, status) where status is pending, merged or rejected. The admin decides these, and their answers become more labelled pairs for the next tuning round.
 ```
 

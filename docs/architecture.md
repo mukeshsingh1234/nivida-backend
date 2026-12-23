@@ -218,6 +218,8 @@ erDiagram
     sources ||--o{ collection_runs : "has"
     sources ||--o{ source_row_hashes : "remembers"
     sources ||--o{ tenders : "first found"
+    sources ||--o{ tender_sources : "lists"
+    tenders ||--o{ tender_sources : "is on"
     tenders ||--|| tender_ai : "has"
     tenders ||--o{ tender_versions : "has"
     tender_versions ||--o{ tender_documents : "has"
@@ -272,6 +274,14 @@ erDiagram
         jsonb fields_json
         int schema_version
         vector embedding
+    }
+    tender_sources {
+        bigint source_id PK
+        varchar external_id PK
+        bigint tender_id FK
+        text url
+        timestamptz first_seen_at
+        timestamptz last_seen_at
     }
     tender_versions {
         bigint id PK
@@ -394,8 +404,9 @@ erDiagram
 | :---- | :---- | :---- |
 | collection\_runs | started\_at, finished\_at (TIMESTAMPTZ), status (run\_status: ok, failed, blocked, layout\_changed), detail (response\_status: the classifier result, nullable), retried (BOOLEAN), found\_count, new\_count (INT), http\_status (INT), error (TEXT) | PK id; FK source\_id; index (source\_id, started\_at) |
 | source\_row\_hashes | external\_id (VARCHAR 120), row\_hash (CHAR 64, SHA-256 of the cleaned row), first\_seen\_at, last\_seen\_at (TIMESTAMPTZ) | PK (source\_id, external\_id); FK source\_id; index last\_seen\_at. Change detection, see [collector](modules/collector.md#change-detection) |
+| tender\_sources | external\_id (VARCHAR 120), url (TEXT), first\_seen\_at, last\_seen\_at (TIMESTAMPTZ) | PK (source\_id, external\_id); FK source\_id, tender\_id. One row per portal a tender is on, see [duplicate detection](duplicate-detection.md) |
 | tender\_versions | version\_no (INT), changes\_json (JSONB), ai\_change\_note (TEXT), created\_at | PK id; FK tender\_id; unique (tender\_id, version\_no) |
-| tender\_documents | url (TEXT), storage\_path (TEXT), sha256 (CHAR 64), size\_bytes (BIGINT), protection\_status (enum), extracted\_text (TEXT) | PK id; FK version\_id; index sha256 (AI cache) |
+| tender\_documents | url (TEXT), storage\_path (TEXT), sha256 (CHAR 64), size\_bytes (BIGINT), protection\_status (enum, null until downloaded), extracted\_text (TEXT) | PK id; FK version\_id; unique (version\_id, url); index sha256 (AI cache) |
 | tender\_ai | summary (TEXT), fields\_json (JSONB, schema in AI Extraction Model below), schema\_version (INT), model (VARCHAR), embedding (VECTOR 1536\) | PK \= FK tender\_id; HNSW index on embedding |
 | users | name (VARCHAR), email (CITEXT), phone (VARCHAR 15), role (user / admin), created\_at | PK id; unique email; unique phone |
 | otp\_codes | code\_hash (bcrypt), expires\_at, failed\_attempts (INT), locked\_until (TIMESTAMPTZ), created\_at | PK email (CITEXT); one row per email, deleted after a successful login |

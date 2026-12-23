@@ -73,6 +73,7 @@ describe('runMigrations', () => {
       { version: '005', name: '005-collector-sources.sql', checksum },
       { version: '006', name: '006-collector-row-hashes.sql', checksum },
       { version: '007', name: '007-collector-breaker-retry.sql', checksum },
+      { version: '008', name: '008-processor-tenders.sql', checksum },
     ]);
     const tz = await db.query<{ TimeZone: string }>('SHOW timezone');
     expect(tz.rows[0]?.TimeZone).toBe('UTC');

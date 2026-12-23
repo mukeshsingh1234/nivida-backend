@@ -13,6 +13,7 @@ import {
   createWebsitePlugin,
   SiteLimiter,
 } from './modules/collector';
+import { createProcessorModule } from './modules/processor';
 import { createSmtpMailer } from './shared/email/mailer';
 import { createMetrics } from './shared/metrics/metrics';
 import { DbQueue } from './shared/queue/db-queue';
@@ -54,6 +55,7 @@ async function main(): Promise<void> {
     jwtSecret: env.JWT_SECRET,
     registry: metrics.registry,
   });
+  createProcessorModule(db, { queue, registry: metrics.registry });
   const siteLimiter = new SiteLimiter();
   const collector = createCollectorModule(db, {
     jwtSecret: env.JWT_SECRET,

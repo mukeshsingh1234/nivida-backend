@@ -32,7 +32,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await db.query(
-    'TRUNCATE sources, collection_runs, source_row_hashes, queue_jobs RESTART IDENTITY',
+    'TRUNCATE sources, collection_runs, source_row_hashes, queue_jobs RESTART IDENTITY CASCADE',
   );
 });
 

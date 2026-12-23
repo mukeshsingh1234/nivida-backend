@@ -101,7 +101,7 @@ Before saying a task is done: `npm run lint`, `npm run typecheck` and the releva
 
 ## How to work in this repo
 
-- Work phase by phase as in the Phase-wise Development Plan of `backend-lld.md`. Current phase: **Phase 2 — Collection**. Phase 1 (setup, queue, accounts) was reviewed and approved on 22 December 2026. Update this line when a phase is finished.
+- Work phase by phase as in the Phase-wise Development Plan of `backend-lld.md`. Current phase: **Phase 2 — Collection**. Its parser tests still wait for saved pages of 4 portals, so on 23 December 2026 the developer agreed to start the parts of **Phase 3 — Processing + AI** that do not need them. Phase 1 (setup, queue, accounts) was reviewed and approved on 22 December 2026. Update this line when a phase is finished.
 - One task = one branch = one pull request. Keep PRs small enough to review in one sitting.
 - Write or update tests in the same PR as the code.
 - **Update the docs in the same PR as the code (see the rule at the top).**
