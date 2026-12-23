@@ -253,4 +253,74 @@ describe('collector scheduler on PostgreSQL', () => {
     await collector.service.idle();
     expect(await sourceRow(id)).toMatchObject({ active: false, next_run_at: null });
   });
+
+  describe('purge', () => {
+    const DAY = 24 * 60 * 60_000;
+    const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);
+
+    /** A source that is not due, so a tick only purges. */
+    async function idleSource(name: string) {
+      const id = await addDueSource(name);
+      await db.query('UPDATE sources SET next_run_at = NULL WHERE id = $1', [id]);
+      return id;
+    }
+    const addRun = (id: number, days: number, status: string) =>
+      db.query(
+        `INSERT INTO collection_runs (source_id, started_at, finished_at, status)
+         VALUES ($1, $2, $2, $3)`,
+        [id, daysAgo(days), status],
+      );
+    const addHash = (id: number, externalId: string, days: number) =>
+      db.query(
+        `INSERT INTO source_row_hashes (source_id, external_id, row_hash, first_seen_at, last_seen_at)
+         VALUES ($1, $2, repeat('a', 64), $3, $3)`,
+        [id, externalId, daysAgo(days)],
+      );
+
+    it('deletes runs older than 30 days but keeps the newest run and the newest good run', async () => {
+      const busy = await idleSource('busy');
+      await addRun(busy, 40, 'ok');
+      await addRun(busy, 31, 'failed');
+      await addRun(busy, 29, 'failed');
+      await addRun(busy, 1, 'ok');
+      const paused = await idleSource('paused');
+      await addRun(paused, 60, 'ok');
+      await addRun(paused, 50, 'ok');
+      await addRun(paused, 45, 'failed');
+      await addRun(paused, 40, 'blocked');
+
+      await makeCollector([]).service.tick();
+
+      const { rows } = await db.query<{ source_id: string; started_at: Date; status: string }>(
+        'SELECT source_id, started_at, status FROM collection_runs ORDER BY source_id, started_at',
+      );
+      expect(rows.map((r) => [Number(r.source_id), r.started_at, r.status])).toEqual([
+        [busy, daysAgo(29), 'failed'],
+        [busy, daysAgo(1), 'ok'],
+        [paused, daysAgo(50), 'ok'],
+        [paused, daysAgo(40), 'blocked'],
+      ]);
+    });
+
+    it('deletes hashes not seen for 30 days before the last good run of their source', async () => {
+      const busy = await idleSource('busy');
+      await addRun(busy, 0, 'ok');
+      await addHash(busy, 'gone', 31);
+      await addHash(busy, 'recent', 29);
+      const off = await idleSource('off for 60 days');
+      await addRun(off, 60, 'ok');
+      await addRun(off, 1, 'blocked');
+      await addHash(off, 'still listed', 60);
+      await addHash(off, 'gone long ago', 91);
+      const neverOk = await idleSource('never ok');
+      await addHash(neverOk, 'kept', 100);
+
+      await makeCollector([]).service.tick();
+
+      const { rows } = await db.query<{ external_id: string }>(
+        'SELECT external_id FROM source_row_hashes ORDER BY external_id',
+      );
+      expect(rows.map((r) => r.external_id)).toEqual(['kept', 'recent', 'still listed']);
+    });
+  });
 });

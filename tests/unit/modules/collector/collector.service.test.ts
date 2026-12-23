@@ -8,6 +8,7 @@ import {
   decodeRunCursor,
   encodeRunCursor,
   MAX_CONSECUTIVE_FAILURES,
+  PURGE_INTERVAL_MS,
   RETRY_DELAY_MS,
   toRunStatus,
 } from '../../../../src/modules/collector/collector.service';
@@ -78,6 +79,15 @@ class FakeRepo {
   saveRowHashes(_tx: DbClient, sourceId: number, hashes: { externalId: string; hash: string }[]) {
     for (const h of hashes) this.rowHashes.set(`${sourceId}:${h.externalId}`, h.hash);
     return Promise.resolve();
+  }
+  purges: string[] = [];
+  purgeError: Error | undefined;
+  purgeRuns(before: Date) {
+    this.purges.push(before.toISOString());
+    return this.purgeError ? Promise.reject(this.purgeError) : Promise.resolve(1);
+  }
+  purgeRowHashes() {
+    return Promise.resolve(1);
   }
   released: { id: number; nextRunAt: Date }[] = [];
   running = new Set<number>();
@@ -167,7 +177,7 @@ const tender = (n: number) => ({
   documentUrls: [`https://uktenders.gov.in/t/${n}.pdf`],
 });
 
-function setup(plugins: CollectorPlugin[] = []) {
+function setup(plugins: CollectorPlugin[] = [], now = () => NOW) {
   const repo = new FakeRepo();
   const queue = new FakeQueue();
   const registry = new Registry();
@@ -182,7 +192,7 @@ function setup(plugins: CollectorPlugin[] = []) {
     queue,
     plugins: createPluginRegistry(plugins),
     metrics: createCollectorMetrics(registry),
-    now: () => NOW,
+    now,
     sleep,
   });
   const metric = (name: string) => registry.getSingleMetricAsString(name);
@@ -471,6 +481,28 @@ describe('CollectorService.tick and runs', () => {
     await service.idle();
     expect(repo.finished).toEqual([]);
     expect(repo.released).toEqual([{ id: 1, nextRunAt: new Date('2026-12-22T10:10:00Z') }]);
+  });
+
+  it('purges on the first tick and then once a day', async () => {
+    let now = NOW;
+    const { service, repo } = setup([], () => now);
+    await service.tick();
+    now = new Date(NOW.getTime() + PURGE_INTERVAL_MS - 1);
+    await service.tick();
+    expect(repo.purges).toEqual(['2026-11-22T10:03:00.000Z']);
+    now = new Date(NOW.getTime() + PURGE_INTERVAL_MS);
+    await service.tick();
+    expect(repo.purges).toHaveLength(2);
+  });
+
+  it('a purge that fails does not fail the tick', async () => {
+    const plugin = new ScriptedPlugin([{ status: 'ok', tenders: [] }]);
+    const { service, repo } = setup([plugin]);
+    repo.purgeError = new Error('db down');
+    await dueSource(service, repo);
+    await expect(service.tick()).resolves.toBeUndefined();
+    await service.idle();
+    expect(repo.finished).toHaveLength(1);
   });
 
   it('after stop() a tick starts no run', async () => {

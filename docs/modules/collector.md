@@ -75,7 +75,7 @@ The scheduler must not pile up work for a source. If a portal is down for a few 
 
 **2. Only one retry.** A run that fails with a temporary error (timeout, connection error, HTTP 5xx) is tried once more after 2 minutes. If the retry also fails, the run is recorded as failed in collection\_runs and the source simply waits for its next scheduled time. There is no long retry chain, because the next scheduled run is the real retry.
 
-**3. Nothing is left behind.** Collection runs do not use queue\_jobs, so a failed run never becomes a dead job. The only record is one row in collection\_runs per run (with the retry counted in that row), and those rows are purged after 30 days. consecutive\_failures on the source counts failed runs in a row; it goes back to 0 after a good run. After 5 failed runs in a row the source is paused (the circuit breaker in Handling Bot Detection) and the admin is told, so the active flag is the last switch and not the only one.
+**3. Nothing is left behind.** Collection runs do not use queue\_jobs, so a failed run never becomes a dead job. The only record is one row in collection\_runs per run (with the retry counted in that row), and those rows are purged after 30 days (see Purging Old Rows). consecutive\_failures on the source counts failed runs in a row; it goes back to 0 after a good run. After 5 failed runs in a row the source is paused (the circuit breaker in Handling Bot Detection) and the admin is told, so the active flag is the last switch and not the only one.
 
 ```mermaid
 flowchart TD
@@ -166,7 +166,14 @@ How it is built (`change-detection.ts`, table source\_row\_hashes, migration 006
 * source\_row\_hashes keeps one row per (source\_id, external\_id) with the latest hash, first\_seen\_at and last\_seen\_at.
 * In the same transaction as the run row, the run reads the stored hashes of the rows it found, publishes tender.collected only for rows with no hash or a different hash, and saves the hash of every row it found. collection\_runs.found\_count is every row seen; new\_count is the rows published.
 * Runs that are not ok change no hashes, so the next good run still sees every change.
-* Not built yet: purging rows of tenders the portal no longer lists (last\_seen\_at has an index for it).
+* Hashes of tenders the portal no longer lists are purged (see Purging Old Rows).
+
+## Purging Old Rows
+
+The first scheduler tick after a start, and then one tick a day, deletes old rows. If it fails, the error is logged and the next day's purge catches up; runs are not affected.
+
+* **collection\_runs:** runs that started more than 30 days ago. The newest run and the newest good run of each source are always kept, because the admin API reads last\_run and last\_success\_at from them.
+* **source\_row\_hashes:** tenders not seen for 30 days before the last good run of their source. The time is counted from that run and not from today, so a source that was paused or blocked for weeks does not publish every tender again when it comes back. A tender that is listed again after its hash was purged is published again.
 
 ## Per-site Rate Limit
 
@@ -210,6 +217,7 @@ Built so far:
 * The plugin interface and registry (below), and the collector metrics runs, run duration, tenders found, last success, runs skipped and source paused.
 * Change detection (see Change Detection above).
 * The per-site rate limit (see Per-site Rate Limit above).
+* The daily purge of old runs and row hashes (see Purging Old Rows above).
 * The website plugin and the response classifier (Website Plugin Settings above), registered in server.ts. Tested on synthetic pages in tests/fixtures/collector/synthetic; tests on real saved portal pages (the Phase 2 exit criteria) are still to come. On 22 December 2026 the NIC (GePNIC) portals and CPPP did not return their tender lists to plain HTTP clients or to a headless browser from the development machine: the list URL answered "session expired" and the menu links had no targets. Those portals may need the BrowserCollector or a reviewed bypass.
 
 Rules the code adds to the design:
@@ -220,7 +228,7 @@ Rules the code adds to the design:
 * tender.collected.closing\_at is the text the portal shows; the processor parses it.
 * When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. No alert rule watches that gauge yet (open point for metrics-and-alerts.md).
 
-Not built yet: the api\_json and browser plugins, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), purging old row hashes, the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
+Not built yet: the api\_json and browser plugins, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
 
 ## Plugin Interface (code)
 
