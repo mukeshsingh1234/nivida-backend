@@ -17,11 +17,14 @@ const email = z
  * Indian mobile number, stored in E.164 (+919876543210).
  * Accepts 9876543210, 919876543210 and +919876543210, with spaces or dashes.
  */
-const phone = z
-  .string({ error: PHONE_MESSAGE })
-  .transform((value) => value.replace(/[\s-]/g, ''))
-  .pipe(z.string().regex(/^(\+?91)?[6-9]\d{9}$/, PHONE_MESSAGE))
-  .transform((value) => `+91${value.slice(-10)}`);
+const mobile = (message: string) =>
+  z
+    .string({ error: message })
+    .transform((value) => value.replace(/[\s-]/g, ''))
+    .pipe(z.string().regex(/^(\+?91)?[6-9]\d{9}$/, message))
+    .transform((value) => `+91${value.slice(-10)}`);
+const phone = mobile(PHONE_MESSAGE);
+const whatsapp = mobile('Enter a valid WhatsApp number.');
 
 export const otpRequestSchema = z.object({ email });
 
@@ -59,5 +62,21 @@ export const updateChannelSchema = z.object({
   enabled: z.boolean({ error: 'enabled must be true or false.' }),
 });
 
+/** POST /me/channels. The address is checked for the type that was chosen. */
+export const addChannelSchema = z.discriminatedUnion(
+  'type',
+  [
+    z.object({ type: z.literal('email'), address: email }),
+    z.object({ type: z.literal('whatsapp'), address: whatsapp }),
+  ],
+  { error: 'type must be email or whatsapp.' },
+);
+
+export const verifyChannelSchema = z.object({
+  code: z.string({ error: CODE_MESSAGE }).regex(/^\d{6}$/, CODE_MESSAGE),
+});
+
+export type AddChannelInput = z.infer<typeof addChannelSchema>;
+export type VerifyChannelInput = z.infer<typeof verifyChannelSchema>;
 export type ChannelIdParams = z.infer<typeof channelIdParamsSchema>;
 export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;

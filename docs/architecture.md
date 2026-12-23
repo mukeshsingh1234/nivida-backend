@@ -228,7 +228,8 @@ erDiagram
     users ||--o{ alert_channels : "has"
     users ||--o{ matches : "gets"
     tenders ||--o{ matches : "in"
-    matches ||--o{ feedback : "gets"
+    users ||--o{ feedback : "gives"
+    tenders ||--o{ feedback : "gets"
     users ||--o{ notifications : "receives"
     alert_channels ||--o{ notifications : "sent on"
     tenders ||--o{ notifications : "about"
@@ -316,8 +317,11 @@ erDiagram
         bigint id PK
         bigint user_id FK
         text description
-        vector embedding
+        text[] states
+        numeric min_value
+        numeric max_value
         real match_threshold
+        jsonb feedback_stats
     }
     alert_channels {
         bigint id PK
@@ -334,12 +338,13 @@ erDiagram
         bigint user_id FK
         bigint tender_id FK
         real score
-        text reason
+        text[] reasons
     }
     feedback {
         bigint id PK
-        bigint match_id FK
-        varchar signal
+        bigint user_id FK
+        bigint tender_id FK
+        feedback_signal signal
         feedback_reason reason
     }
     notifications {
@@ -410,11 +415,11 @@ erDiagram
 | tender\_ai | summary (TEXT), fields\_json (JSONB, schema in AI Extraction Model below), schema\_version (INT), model (VARCHAR), created\_at, embedding (VECTOR 1536\, added with the embedding stage) | PK \= FK tender\_id; HNSW index on embedding |
 | users | name (VARCHAR), email (CITEXT), phone (VARCHAR 15), role (user / admin), created\_at | PK id; unique email; unique phone |
 | otp\_codes | code\_hash (bcrypt), expires\_at, failed\_attempts (INT), locked\_until (TIMESTAMPTZ), created\_at | PK email (CITEXT); one row per email, deleted after a successful login |
-| business\_profiles | description (TEXT), base\_embedding and embedding (VECTOR 1536, original and feedback-adjusted), match\_threshold (REAL), feedback\_stats (JSONB), states (TEXT\[\]), min\_value, max\_value (NUMERIC), types (opportunity\_type\[\]) | PK id; FK user\_id; HNSW index on embedding |
-| matches | score (REAL 0-1), reason (TEXT), created\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id) |
-| feedback | signal (relevant / not\_relevant / opened / saved / ignored), reason (feedback\_reason), channel (email / whatsapp / web), created\_at, updated\_at | PK id; FK user\_id, tender\_id, match\_id, notification\_id; unique (user\_id, tender\_id, signal) |
-| alert\_channels | type (channel\_type), address (VARCHAR), verified, enabled (BOOLEAN), unsubscribed\_at (TIMESTAMPTZ), unsubscribed\_via (link / list\_header / whatsapp\_stop / spam\_complaint / settings) | PK id; FK user\_id; unique (user\_id, type) |
-| notifications | kind (new / amendment), status (notification\_status), attempts (INT), next\_retry\_at (TIMESTAMPTZ), last\_error (TEXT), idempotency\_key (CHAR 64\) | PK id; FK user\_id, channel\_id, tender\_id; unique idempotency\_key; index (status, next\_retry\_at) |
+| business\_profiles | description (TEXT), match\_threshold (REAL, default 0.45), feedback\_stats (JSONB: answers, liked and disliked work terms), states (TEXT\[\]), min\_value, max\_value (NUMERIC, null \= no limit), types (opportunity\_type\[\]), created\_at, updated\_at; base\_embedding and embedding (VECTOR 1536, original and feedback-adjusted) are added with the embedding stage | PK id; FK user\_id, unique; HNSW index on embedding |
+| matches | score (REAL 0-1), reasons (TEXT\[\]), created\_at, updated\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id); index (user\_id, score) |
+| feedback | signal (relevant / not\_relevant / saved; opened and ignored are not built yet), reason (feedback\_reason, only with not\_relevant), channel (email / whatsapp / web), created\_at, updated\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id, signal); at most one of relevant and not\_relevant per user and tender. Not linked to a match: matches are replaced when the profile changes, answers stay |
+| alert\_channels | type (channel\_type), address (VARCHAR), verified, enabled (BOOLEAN), unsubscribed\_at (TIMESTAMPTZ), unsubscribed\_via (link / list\_header / whatsapp\_stop / spam\_complaint / settings), code\_hash, code\_expires\_at, code\_failed\_attempts (until verified) | PK id; FK user\_id; unique (user\_id, type) |
+| notifications | channel\_type, kind (new / amendment), status (notification\_status), attempts (INT), last\_error (TEXT), idempotency\_key (CHAR 64\), sent\_at, created\_at, updated\_at (TIMESTAMPTZ) | PK id; FK user\_id, channel\_id (null once the channel is removed), tender\_id; unique idempotency\_key; index (updated\_at) |
 | tender\_status\_history | from\_status, to\_status (tender\_status), event (VARCHAR), changed\_at | PK id; FK tender\_id |
 | queue\_jobs | topic (VARCHAR), payload (JSONB), status (pending / running / done / dead), attempts (INT), next\_run\_at (TIMESTAMPTZ), last\_error (TEXT), correlation\_id, created\_at | PK id; index (status, next\_run\_at); dead rows are the dead letter queue |
 
@@ -428,8 +433,8 @@ erDiagram
 | run\_status | ok, rate\_limited, js\_required, blocked, captcha, layout\_changed, error |
 | protection\_status | readable, protected, password\_supplied, login\_required, failed |
 | channel\_type | email, whatsapp, sms, telegram |
-| feedback\_reason | wrong\_work\_type, wrong\_location, value\_mismatch, not\_eligible, duplicate |
-| notification\_status | queued, sending, sent, delivered, retrying, failed, dead |
+| feedback\_reason | wrong\_area, wrong\_work, too\_big, too\_small, other |
+| notification\_status | sending, sent, delivered, retrying, dead (the waiting job itself is in queue\_jobs) |
 
 ### AI Extraction Model
 
@@ -589,7 +594,8 @@ Every event uses the same envelope, so any consumer can check, de-duplicate and 
 | tender.collected | collector | processor | source\_id, external\_id, raw fields, document URLs |
 | tender.created | processor | matcher | tender\_id, version\_no |
 | tender.amended | processor | matcher, notifier | tender\_id, version\_no, change list, AI note |
-| match.found | matcher | notifier | user\_id, tender\_id, score, reason, kind (new / amendment) |
+| profile.saved | matcher (REST API) | matcher (job) | user\_id; also sent when the user resets the learned preferences |
+| match.found | matcher | notifier | user\_id, tender\_id, score, reasons, kind (new / amendment) |
 | feedback.received | matcher (REST API) | matcher (job) | user\_id, tender\_id, signal, reason |
 | notification.failed | notifier | admin monitoring | notification\_id, channel, error |
 

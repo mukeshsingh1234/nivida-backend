@@ -1,6 +1,14 @@
 import type { Db, DbClient } from '../../database/db';
-import type { DocumentResult, NormalizedTender, StoredTender, TenderAi } from './processor.types';
+import type {
+  DocumentResult,
+  NormalizedTender,
+  ProtectionStatus,
+  StoredTender,
+  TenderAi,
+} from './processor.types';
 import type { AiInput } from './stages/ai-prompt';
+import { documentName, fromAi, portalName } from './tender-view';
+import type { TenderDetail, TenderView } from './tender-view';
 import { COLLECTED_EVENT } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
 
@@ -16,6 +24,42 @@ type TenderRow = {
   document_urls: string[];
   last_seen_at: Date;
 };
+
+type ViewRow = {
+  id: string;
+  type: TenderView['type'];
+  status: TenderStatus;
+  title: string;
+  organisation: string;
+  state: string | null;
+  district: string | null;
+  value_inr: string | null;
+  closing_at: Date | null;
+  created_at: Date;
+  documents_locked: boolean;
+};
+
+const VIEW_COLUMNS = `t.id, t.type, t.status, t.title, t.organisation, t.state, t.district,
+  t.value_inr, t.closing_at, t.created_at,
+  EXISTS (SELECT 1 FROM tender_versions v JOIN tender_documents d ON d.version_id = v.id
+          WHERE v.tender_id = t.id AND v.version_no = t.current_version
+            AND d.protection_status IN ('protected', 'login_required')) AS documents_locked`;
+/** Nobody sees a tender before the pipeline has finished. */
+const VISIBLE = `t.status NOT IN ('received', 'failed')`;
+
+const toView = (row: ViewRow) => ({
+  id: Number(row.id),
+  type: row.type,
+  status: row.status,
+  title: row.title,
+  department: row.organisation,
+  state: row.state,
+  district: row.district,
+  value: row.value_inr === null ? null : Number(row.value_inr),
+  closingAt: row.closing_at,
+  openedAt: row.created_at,
+  documentsLocked: row.documents_locked,
+});
 
 /** tenders and its child tables. Only this file has processor SQL. */
 export class ProcessorRepository {
@@ -226,6 +270,113 @@ export class ProcessorRepository {
        WHERE id = $1`,
       [tenderId, state, district, valueInr, emdInr, publishedAt, closingAt],
     );
+  }
+
+  /** The status of a tender whose AI result is saved, locked; undefined without a result. */
+  async lockReadTender(tx: DbClient, id: number): Promise<TenderStatus | undefined> {
+    const { rows } = await tx.query<{ status: TenderStatus }>(
+      `SELECT t.status FROM tenders t
+       WHERE t.id = $1 AND EXISTS (SELECT 1 FROM tender_ai a WHERE a.tender_id = t.id)
+       FOR UPDATE OF t`,
+      [id],
+    );
+    return rows[0]?.status;
+  }
+
+  /** Received tenders the AI has read, for example before the last pipeline stage existed. */
+  async listReadButReceived(): Promise<number[]> {
+    const { rows } = await this.db.query<{ id: string }>(
+      `SELECT t.id FROM tenders t JOIN tender_ai a ON a.tender_id = t.id
+       WHERE t.status = 'received' ORDER BY t.id`,
+    );
+    return rows.map((row) => Number(row.id));
+  }
+
+  async findViews(ids: number[]): Promise<TenderView[]> {
+    return this.selectViews('t.id = ANY ($1::bigint[]) ORDER BY t.id', [ids]);
+  }
+
+  /** Open and amended tenders after this id that have not closed, for going through all of them. */
+  async listOpenViews(afterId: number, limit: number): Promise<TenderView[]> {
+    return this.selectViews(
+      `t.id > $1 AND t.status IN ('open', 'amended')
+         AND (t.closing_at IS NULL OR t.closing_at > now())
+       ORDER BY t.id LIMIT $2`,
+      [afterId, limit],
+    );
+  }
+
+  private async selectViews(where: string, params: unknown[]): Promise<TenderView[]> {
+    const { rows } = await this.db.query<
+      ViewRow & { category: string | null; keywords: unknown; work_description: string | null }
+    >(
+      `SELECT ${VIEW_COLUMNS}, a.fields_json #>> '{work,category}' AS category,
+              a.fields_json #> '{work,keywords}' AS keywords,
+              a.fields_json #>> '{work,work_description}' AS work_description
+       FROM tenders t LEFT JOIN tender_ai a ON a.tender_id = t.id
+       WHERE ${VISIBLE} AND ${where}`,
+      params,
+    );
+    return rows.map((row) => ({
+      ...toView(row),
+      category: row.category,
+      keywords: Array.isArray(row.keywords)
+        ? row.keywords.filter((word): word is string => typeof word === 'string')
+        : [],
+      workDescription: row.work_description,
+    }));
+  }
+
+  async findDetail(id: number): Promise<TenderDetail | undefined> {
+    const { rows } = await this.db.query<
+      ViewRow & {
+        emd_inr: string | null;
+        published_at: Date | null;
+        summary: string | null;
+        fields_json: unknown;
+      }
+    >(
+      `SELECT ${VIEW_COLUMNS}, t.emd_inr, t.published_at, a.summary, a.fields_json
+       FROM tenders t LEFT JOIN tender_ai a ON a.tender_id = t.id
+       WHERE ${VISIBLE} AND t.id = $1`,
+      [id],
+    );
+    const row = rows[0];
+    if (!row) return undefined;
+    const documents = await this.db.query<{ url: string; protection: ProtectionStatus | null }>(
+      `SELECT d.url, d.protection_status AS protection
+       FROM tenders t
+       JOIN tender_versions v ON v.tender_id = t.id AND v.version_no = t.current_version
+       JOIN tender_documents d ON d.version_id = v.id
+       WHERE t.id = $1 ORDER BY d.id`,
+      [id],
+    );
+    const sources = await this.db.query<{ url: string }>(
+      `SELECT url FROM tender_sources WHERE tender_id = $1 AND url IS NOT NULL
+       ORDER BY first_seen_at`,
+      [id],
+    );
+    const amendments = await this.db.query<{ created_at: Date; ai_change_note: string }>(
+      `SELECT created_at, ai_change_note FROM tender_versions
+       WHERE tender_id = $1 AND version_no > 1 AND ai_change_note IS NOT NULL
+       ORDER BY version_no DESC`,
+      [id],
+    );
+    return {
+      ...toView(row),
+      ...fromAi(row.fields_json),
+      emd: row.emd_inr === null ? null : Number(row.emd_inr),
+      publishedAt: row.published_at,
+      summary: row.summary,
+      documents: documents.rows.map(({ url, protection }, index) => ({
+        name: documentName(url, index + 1),
+        url,
+        // Not downloaded yet: from here it cannot be read either.
+        protection: protection ?? 'failed',
+      })),
+      sources: sources.rows.map(({ url }) => ({ portal: portalName(url), url })),
+      amendments: amendments.rows.map((a) => ({ at: a.created_at, change: a.ai_change_note })),
+    };
   }
 
   /** Makes the current version's documents exactly these URLs; rows that stay are untouched. */

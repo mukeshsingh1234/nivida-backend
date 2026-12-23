@@ -7,11 +7,14 @@ import { createApp, createMetricsApp } from './app';
 import { EnvError, loadEnv } from './config/env';
 import { createDb, pingDb } from './database/db';
 import { createAccountsModule } from './modules/accounts';
+import { createAdminModule } from './modules/admin';
 import {
   createApiJsonPlugin,
   createCollectorModule,
   createWebsitePlugin,
 } from './modules/collector';
+import { createMatcherModule } from './modules/matcher';
+import { createNotifierModule } from './modules/notifier';
 import { createProcessorModule } from './modules/processor';
 import { ClaudeClient } from './shared/ai/claude.client';
 import { createOcrClient } from './shared/ai/ocr.client';
@@ -69,7 +72,7 @@ async function main(): Promise<void> {
   const siteLimiter = new SiteLimiter();
   if (!env.OCR_URL) logger.warn('OCR is off: OCR_URL is not set, scanned pages stay empty');
   if (!env.ANTHROPIC_API_KEY) logger.warn('AI is off: ANTHROPIC_API_KEY is not set');
-  createProcessorModule(db, {
+  const processor = createProcessorModule(db, {
     queue,
     registry: metrics.registry,
     store,
@@ -86,6 +89,23 @@ async function main(): Promise<void> {
         }
       : {}),
   });
+  const matcher = createMatcherModule(db, {
+    queue,
+    registry: metrics.registry,
+    jwtSecret: env.JWT_SECRET,
+    tenders: processor.service,
+  });
+  const notifier = createNotifierModule(db, {
+    queue,
+    registry: metrics.registry,
+    mailer,
+    accounts: accounts.service,
+    tenders: processor.service,
+    matcher: matcher.service,
+    webUrl: env.FRONTEND_ORIGIN.replace(/\/$/, ''),
+    apiUrl: env.API_PUBLIC_URL.replace(/\/$/, ''),
+    linkSecret: env.JWT_SECRET,
+  });
   const collector = createCollectorModule(db, {
     jwtSecret: env.JWT_SECRET,
     queue,
@@ -97,12 +117,25 @@ async function main(): Promise<void> {
     siteLimiter,
   });
 
+  const admin = createAdminModule(db, {
+    jwtSecret: env.JWT_SECRET,
+    accounts: accounts.service,
+    collector: collector.service,
+    notifier: notifier.service,
+  });
+
   const apiHttp = createServer(
     createApp({
       env,
       metrics,
       checkDb: () => pingDb(db),
-      apiRouters: [accounts.router, collector.router],
+      apiRouters: [
+        accounts.router,
+        collector.router,
+        matcher.router,
+        notifier.router,
+        admin.router,
+      ],
     }),
   );
   const metricsHttp = createServer(createMetricsApp(metrics));
@@ -114,6 +147,7 @@ async function main(): Promise<void> {
     .ensureBucket()
     .catch((error: unknown) => logger.error('object storage is not ready', { error }));
   await queue.start();
+  await processor.service.openReadTenders();
   await collector.service.initMetrics();
   collector.scheduler.start();
   logger.info('server started', { port: env.PORT, metrics_port: env.METRICS_PORT });

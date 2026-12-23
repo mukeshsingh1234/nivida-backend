@@ -14,6 +14,9 @@ const envSchema = z.object({
     .regex(/^postgres(ql)?:\/\//, 'must be a postgres:// connection URL'),
   DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   FRONTEND_ORIGIN: z.url({ error: 'must be the URL of the frontend, e.g. http://localhost:3000' }),
+  API_PUBLIC_URL: z
+    .url({ error: 'must be the URL of this API, e.g. http://localhost:4000' })
+    .default('http://localhost:4000'),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).default('info'),
   JSON_BODY_LIMIT: z
     .string()

@@ -392,9 +392,24 @@ describe('processor on PostgreSQL', () => {
           value_inr: '2450000.50',
           emd_inr: '49000.00',
           closing_at: new Date('2026-12-30T09:30:00Z'),
-          status: 'received',
+          status: 'open',
         },
       ]);
+      // Opened and told to the matcher once, though the job ran twice.
+      const { rows } = await db.query(
+        `SELECT payload FROM queue_jobs WHERE topic = 'tender.created'`,
+      );
+      expect(rows).toEqual([{ payload: { correlation_id: 'run-1', tender_id: 1, version_no: 1 } }]);
+    });
+
+    it('opens tenders at start-up that were read before the last stage existed', async () => {
+      const { service, collect } = makeProcessor(fakeLlm(answer).llm);
+      await collect(payload({ document_urls: [] }));
+      await collect(payload({ external_id: 'unread', document_urls: [] }));
+      await db.query(`UPDATE tenders SET status = 'received'`);
+      await db.query('DELETE FROM tender_ai WHERE tender_id = 2');
+      await service.openReadTenders();
+      expect((await tenderRows()).map((row) => row.status)).toEqual(['open', 'received']);
     });
 
     it('a closing date from the AI is no change of the tender; a new title is read again', async () => {
@@ -406,6 +421,8 @@ describe('processor on PostgreSQL', () => {
       expect(requests).toHaveLength(1);
       expect(await listing()).toMatchObject([{ closing_at: new Date('2027-01-15T09:30:00Z') }]);
 
+      // As if the pipeline had stopped before its last stage: nobody has seen the tender yet.
+      await db.query(`UPDATE tenders SET status = 'received'`);
       const renamed = { ...undated, title: 'Bridge', collected_at: '2026-12-24T10:03:00Z' };
       await collect(payload(renamed));
       expect(requests).toHaveLength(2);

@@ -6,6 +6,19 @@ Part of the [High Level Design](../architecture.md). Code: `src/modules/matcher/
 
 At sign-up the user writes a paragraph about the business in their own words, for example: "We are a Class A civil contractor in Dehradun doing road and building work up to 5 crore." The user can also set hard filters (states, maximum value, work types) and choose alert channels. The paragraph is the main input for matching, so a user does not have to know category names.
 
+## What is built now
+
+No embedding model is chosen yet, so the matcher ranks with the score of Phase 2 below and a word comparison in the place of the vector similarity. The interfaces, tables and events stay the same when the vectors come.
+
+* **Similarity (0 to 1):** the words of the business paragraph are compared with the tender's title, AI category, keywords and work description, without stop words and with light stemming (road, roads). Two shared words that name the kind of work give 1. General words such as construction, supply or repair count 0.3 and never make a match alone; a district name counts for the place, not for the work. Hindi words match only Hindi words.
+* **Hard filters:** states, value range, type, not closed. A tender whose state or value is not known passes and gets a lower rule fit.
+* **Threshold:** a tender with a score of 0.45 or more becomes a match (business\_profiles.match\_threshold).
+* **Jobs:** tender.created and tender.amended compare one tender with every profile and publish match.found for each new match. profile.saved and feedback.received rank all open tenders for one user and publish nothing, so saving a profile does not start a flood of alerts.
+* **Feedback:** after 5 answers, the share of the tender's work terms that the user liked before adds up to 0.15, and the share of terms marked not relevant more often than relevant takes away up to 0.25. Answers do not lose weight with age yet.
+* **Tender page and saved tenders:** GET /tenders/{id} and PUT, DELETE /tenders/{id}/save are routes of the matcher, because they show and change what the user did with a tender. The tender itself comes from the processor's public service (findTender, findTenders, listOpenTenders).
+
+Not built yet: embeddings and the Rocchio update, the personal threshold, implicit signals (opened, ignored), filter suggestions, the LLM line that explains a match (reasons are facts from the tender instead).
+
 ## Phase 1: Vector Embedding Matching
 
 An embedding model converts text into a vector (a list of numbers) that captures its meaning. Texts with similar meaning get vectors that are close together, even when they use different words, so "road construction contractor" is close to "bituminous road work in Uttarkashi". Matching works in four steps:
@@ -73,17 +86,16 @@ Feedback (open, save, "not relevant") is stored for every match, and the weights
 
 Every alert asks the user whether the tender was useful, and the answer changes what that user receives next. The loop closes within minutes: feedback given on one alert already affects the ranking of the next tender.
 
-**1\. Feedback in the alert.** Each alert has two actions: Relevant and Not relevant. In email they are links; in WhatsApp they are quick-reply buttons of the approved template; in the dashboard they are buttons on the tender card. After Not relevant the user can pick a reason in one tap:
+**1\. Feedback in the alert.** Each alert has two actions: Relevant and Not relevant. In email they are links; in WhatsApp they are quick-reply buttons of the approved template; in the dashboard they are buttons on the tender card. After Not relevant the user can pick a reason in one tap. The reason is stored; so far every reason lowers similar work in the same way, and the rows below are the target:
 
 | Reason | What the system learns |
 | :---- | :---- |
-| Wrong type of work | Lower similar work types for this user |
-| Wrong location | Lower that state or district; suggest changing the location filter |
-| Value too high / too low | Narrow the value range used for ranking; suggest changing the filter |
-| Not eligible | Remember the eligibility gap (turnover, class, experience) and lower similar tenders |
-| Already knew / duplicate | No penalty on the content; check the duplicate detection |
+| Wrong type of work (wrong\_work) | Lower similar work types for this user |
+| Wrong location (wrong\_area) | Lower that state or district; suggest changing the location filter |
+| Value too high / too low (too\_big, too\_small) | Narrow the value range used for ranking; suggest changing the filter |
+| Other (other) | Lower similar tenders |
 
-**2\. One tap, no login.** Email links carry a signed token (HMAC of user, tender, notification and action, valid 30 days), so one tap records feedback without signing in and the token cannot be changed to act for another user. A repeated tap updates the same feedback instead of adding a new one.
+**2\. One tap, no login.** Email links carry a signed token (HMAC of user, tender, channel and answer, valid 14 days; the key is JWT\_SECRET with its own prefix), so one tap records feedback without signing in and the token cannot be changed to act for another user. A repeated tap updates the same feedback instead of adding a new one.
 
 **3\. Implicit signals.** Opening the tender, saving it, or downloading documents count as weak positive signals; an alert ignored for 7 days counts as a weak negative. Explicit feedback always weighs more than implicit signals.
 
@@ -124,8 +136,8 @@ function updatedProfileVector(base: number[], liked: number[][], disliked: numbe
   // Rocchio: normalize(base + 0.3 * mean(liked) - 0.15 * mean(disliked)); needs >= 5 feedbacks
 }
 
-function signFeedbackToken(claim: FeedbackClaim): string               // HMAC-SHA256, 30 days
-function verifyFeedbackToken(token: string, now: Date): Result<FeedbackClaim, InvalidToken>
+function signFeedbackToken(claim: FeedbackClaim, secret: string, now: Date): string    // HMAC-SHA256, 14 days
+function verifyFeedbackToken(token: string, secret: string, now: Date): FeedbackClaim | undefined
 ```
 
 ## Inside the Module: POST /feedback
@@ -145,16 +157,13 @@ sequenceDiagram
     R->>MW: auth, validate body (zod)
     MW-->>R: ok / 401 / 422
     R->>S: giveFeedback(userId, input)
-    S->>RE: findMatch(userId, tenderId)
-    RE->>DB: SELECT ... FROM matches
-    DB-->>RE: row
-    RE-->>S: match or not found
-    S->>RE: upsertFeedback() in transaction
+    S->>S: tender exists? (processor's public service)
+    S->>RE: saveAnswer() in transaction
     RE->>DB: INSERT ... ON CONFLICT DO UPDATE
     S->>Q: publish feedback.received (same transaction)
     S-->>R: Result.ok(feedback)
     R-->>B: 201 Created
-    Q->>S: later: job updates stats, vector, threshold
+    Q->>S: later: job updates stats and ranks the open tenders again
 ```
 
 *Router, middleware, service and repository for one feedback request*

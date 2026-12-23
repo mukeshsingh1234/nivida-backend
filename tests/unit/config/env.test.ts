@@ -30,6 +30,7 @@ describe('parseEnv', () => {
       PORT: 4000,
       METRICS_PORT: 9100,
       DB_POOL_MAX: 10,
+      API_PUBLIC_URL: 'http://localhost:4000',
       LOG_LEVEL: 'info',
       JSON_BODY_LIMIT: '100kb',
       SMTP_PORT: 1025,
