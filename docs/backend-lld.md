@@ -49,7 +49,7 @@ nivida-backend/
 │   │   │   ├── collector.schedule.ts    # next_run_at from the cron schedule (cron-parser)
 │   │   │   ├── collector.metrics.ts     # collector metrics of metrics-and-alerts.md
 │   │   │   ├── change-detection.ts      # row hash for change detection
-│   │   │   └── plugins/                 # plugin.ts, registry.ts, website.ts, classifier.ts, http.ts, site-limiter.ts; api-json, browser later
+│   │   │   └── plugins/                 # plugin.ts, registry.ts, website.ts, classifier.ts, http.ts, site-limiter.ts, site-request.ts, api-json.ts; browser later
 │   │   ├── processor/             # Tender Processor
 │   │   │   ├── processor.router.ts      # tender detail and save APIs
 │   │   │   ├── processor.service.ts     # pipeline runner, amendment check, versions

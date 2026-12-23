@@ -18,6 +18,7 @@ import type { SiteLimiter } from './plugins/site-limiter';
 export type { CollectorService, Source } from './collector.service';
 export type { CollectorPlugin, FetchResult, RawTender } from './plugins/plugin';
 export { SiteLimiter } from './plugins/site-limiter';
+export { createApiJsonPlugin } from './plugins/api-json';
 export { createWebsitePlugin } from './plugins/website';
 
 export type CollectorModuleDeps = {

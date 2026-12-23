@@ -1,0 +1,32 @@
+{
+  "user_agent": "tender-collector/1.0",
+  "session": {
+    "path": "/all-bids",
+    "values": { "csrf": { "before": "'csrf_bd_gem_nk': '", "after": "'" } }
+  },
+  "endpoint": "/all-bids-data",
+  "method": "POST",
+  "params": {
+    "csrf_bd_gem_nk": "{{csrf}}",
+    "payload": "{\"page\":{{page}},\"param\":{\"searchBid\":\"\",\"searchType\":\"fullText\"},\"filter\":{\"bidStatusType\":\"ongoing_bids\",\"byType\":\"all\",\"highBidValue\":\"\",\"byEndDate\":{\"from\":\"\",\"to\":\"\"},\"sort\":\"Bid-Start-Date-Latest\"}}"
+  },
+  "items_path": "response.response.docs",
+  "fields": {
+    "external_id": "b_bid_number.0",
+    "title": ["bd_category_name.0", "b_category_name.0"],
+    "organisation": ["ba_official_details_minName.0", "ba_official_details_deptName.0"],
+    "closing_at": "final_end_date_sort.0",
+    "document_urls": [
+      {
+        "by": "b_bid_type.0",
+        "values": {
+          "1": "/showbidDocument/{{b_id.0}}",
+          "2": "/showradocumentPdf/{{b_id.0}}",
+          "5": "/showdirectradocumentPdf/{{b_id.0}}"
+        }
+      }
+    ]
+  },
+  "local_times": true,
+  "pages": 5
+}

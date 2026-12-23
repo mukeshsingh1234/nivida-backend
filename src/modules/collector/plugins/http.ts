@@ -14,7 +14,11 @@ export type PageResponse =
   | { ok: true; status: number; body: string; url: string; retryAfter: string | null }
   | { ok: false; error: string };
 
-export type HttpSessionOptions = { timeoutMs: number };
+export type HttpSessionOptions = {
+  timeoutMs: number;
+  /** Replaces the browser user agent, for sites that are read as an openly automated client. */
+  userAgent?: string;
+};
 
 export class HttpSession {
   private readonly cookies = new Map<string, string>();
@@ -22,14 +26,46 @@ export class HttpSession {
   constructor(private readonly options: HttpSessionOptions) {}
 
   /** GET a page. Network errors and timeouts come back as { ok: false }, never thrown. */
-  async get(url: string, referer?: string): Promise<PageResponse> {
-    const headers: Record<string, string> = { ...BROWSER_HEADERS };
+  get(url: string, referer?: string): Promise<PageResponse> {
+    return this.request(url, {}, referer);
+  }
+
+  /** Calls a JSON API the way a page's script does: params in the query (GET) or a form (POST). */
+  api(
+    url: string,
+    call: { method: 'GET' | 'POST'; params: Record<string, string> },
+    referer?: string,
+  ): Promise<PageResponse> {
+    const headers = {
+      Accept: 'application/json, text/javascript, */*; q=0.01',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (call.method === 'POST') {
+      return this.request(
+        url,
+        { method: 'POST', headers, body: new URLSearchParams(call.params) },
+        referer,
+      );
+    }
+    const target = new URL(url);
+    for (const [name, value] of Object.entries(call.params)) target.searchParams.set(name, value);
+    return this.request(target.toString(), { headers }, referer);
+  }
+
+  private async request(
+    url: string,
+    init: { method?: string; headers?: Record<string, string>; body?: URLSearchParams },
+    referer?: string,
+  ): Promise<PageResponse> {
+    const headers: Record<string, string> = { ...BROWSER_HEADERS, ...init.headers };
+    if (this.options.userAgent) headers['User-Agent'] = this.options.userAgent;
     if (referer) headers.Referer = referer;
     if (this.cookies.size > 0) {
       headers.Cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ');
     }
     try {
       const response = await fetch(url, {
+        ...init,
         headers,
         redirect: 'follow',
         signal: AbortSignal.timeout(this.options.timeoutMs),

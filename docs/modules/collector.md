@@ -204,6 +204,31 @@ A field selector is "css" (the element's text, spaces collapsed), "css@attr" (an
 
 One run uses one browser-like session: browser user agent and headers, en-IN, cookies kept between pages, every request sent through the site limiter (Per-site Rate Limit above), 30-second timeout. If any page is not ok, the whole run takes that page's status and publishes nothing; the next run tries again. Settings that do not match the table above make the run layout\_changed with the reason in collection\_runs.error, without a request.
 
+## api\_json Plugin Settings
+
+The api\_json plugin (`plugins/api-json.ts`) reads a JSON list API. A path is keys and array indexes joined by dots, for example b\_bid\_number.0.
+
+| Setting | Required | Meaning |
+| :---- | :---- | :---- |
+| endpoint | Yes | The list API: a path on base\_url, or a full URL |
+| method | No (default GET) | GET sends params in the query, POST as a form |
+| params | No | Parameters. {{page}} is the page number, {{name}} a value from session.values |
+| user\_agent | No | Sent instead of the browser user agent, to say openly that this is an automated client |
+| session.path | No | A page opened first, for its cookies |
+| session.values | No | Values the API needs from that page, such as a form token: name and the text just before and after the value |
+| items\_path | Yes | Path of the list in the answer. If there is no list there, the response is not ok |
+| fields.external\_id | Yes | Path in the item. Items without an external id or title are skipped |
+| fields.title | Yes | A path, or several: the first that is not empty |
+| fields.organisation | Yes | A path, or several joined with ", " |
+| fields.closing\_at | No | A path |
+| fields.detail\_url, fields.document\_urls | No | A link with {{path}} parts, or { by, values }: one link per value of the field `by`. document\_urls is a list. A link with a missing part is left out |
+| local\_times | No (default false) | The API marks IST times as UTC: the "Z" or offset is dropped and the clock time kept |
+| pages | No (default 1, at most 20) | How many pages one run reads; it stops early at an empty page |
+
+Requests, sessions, statuses and settings that are not valid work as in the website plugin. For the classifier, the list at items\_path takes the place of the tender table. If a page has items but none has an external id and a title, the run is layout\_changed.
+
+**GeM** (bidplus.gem.gov.in) is read this way; the settings are in tests/fixtures/collector/portals/gem/settings.json. Its robots.txt does not forbid the list, and the list has no CAPTCHA. **Live runs are not reliable yet.** On 23 December 2026, from the development machine: curl got the page and the list; the plugin with the browser user agent got a JavaScript challenge (js\_required); with user\_agent set to an openly automated client it got the session page once in three runs, and every run ended with the connection closed by the server (error). The cause is not known. Before this source is switched on it needs a check from the server it will run on, or an agreed access from GeM. The list has 10 bids per page, newest first. Its times are IST marked as UTC, so local\_times is on. A reverse auction (GEM/2026/R/...) has its own number, so it is collected as a tender of its own next to its bid (GEM/2026/B/...).
+
 **Classifier rules** (`plugins/classifier.ts`), in this order: no response is error; HTTP 429 is rate\_limited (Retry-After is read); 5xx is error; 403 is blocked; HTTP 200 with the table is ok, even if the page also has a CAPTCHA login box, which many portals show on every page; otherwise the page text decides: "too many requests" is rate\_limited, a CAPTCHA input or image is captcha, "checking your browser" or "enable JavaScript" is js\_required, "access denied" is blocked; any other page is layout\_changed.
 
 ## Tables and Build Status
@@ -218,7 +243,8 @@ Built so far:
 * Change detection (see Change Detection above).
 * The per-site rate limit (see Per-site Rate Limit above).
 * The daily purge of old runs and row hashes (see Purging Old Rows above).
-* The website plugin and the response classifier (Website Plugin Settings above), registered in server.ts. Tested on synthetic pages in tests/fixtures/collector/synthetic; tests on real saved portal pages (the Phase 2 exit criteria) are still to come. On 22 December 2026 the NIC (GePNIC) portals and CPPP did not return their tender lists to plain HTTP clients or to a headless browser from the development machine: the list URL answered "session expired" and the menu links had no targets. Those portals may need the BrowserCollector or a reviewed bypass.
+* The website plugin and the response classifier (Website Plugin Settings above), registered in server.ts. Tested on synthetic pages in tests/fixtures/collector/synthetic; tests on real saved portal pages (the Phase 2 exit criteria) are still to come. On 22 December 2026 the NIC (GePNIC) portals and CPPP did not return their tender lists to plain HTTP clients or to a headless browser from the development machine: the list URL answered "session expired" and the menu links had no targets. On 23 December 2026 the redesigned uktenders.gov.in showed its Active Tenders list in a normal browser only after a CAPTCHA. Those portals may need the BrowserCollector or a reviewed bypass.
+* The api\_json plugin (api\_json Plugin Settings above), registered in server.ts and tested on a real saved GeM answer; live runs against GeM are not reliable yet (see there). GeM is the first of the 5 portals of the Phase 2 exit criteria.
 
 Rules the code adds to the design:
 
@@ -228,7 +254,7 @@ Rules the code adds to the design:
 * tender.collected.closing\_at is the text the portal shows; the processor parses it.
 * When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. No alert rule watches that gauge yet (open point for metrics-and-alerts.md).
 
-Not built yet: the api\_json and browser plugins, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
+Not built yet: the browser plugin, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
 
 ## Plugin Interface (code)
 

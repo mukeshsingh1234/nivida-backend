@@ -7,7 +7,12 @@ import { createApp, createMetricsApp } from './app';
 import { EnvError, loadEnv } from './config/env';
 import { createDb, pingDb } from './database/db';
 import { createAccountsModule } from './modules/accounts';
-import { createCollectorModule, createWebsitePlugin, SiteLimiter } from './modules/collector';
+import {
+  createApiJsonPlugin,
+  createCollectorModule,
+  createWebsitePlugin,
+  SiteLimiter,
+} from './modules/collector';
 import { createSmtpMailer } from './shared/email/mailer';
 import { createMetrics } from './shared/metrics/metrics';
 import { DbQueue } from './shared/queue/db-queue';
@@ -54,8 +59,10 @@ async function main(): Promise<void> {
     jwtSecret: env.JWT_SECRET,
     queue,
     registry: metrics.registry,
-    // The api_json plugin comes in a later Phase 2 pull request.
-    plugins: [createWebsitePlugin({ limiter: siteLimiter })],
+    plugins: [
+      createWebsitePlugin({ limiter: siteLimiter }),
+      createApiJsonPlugin({ limiter: siteLimiter }),
+    ],
     siteLimiter,
   });
 
