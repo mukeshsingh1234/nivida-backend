@@ -69,11 +69,17 @@ nivida-backend/
 │   │   │   ├── matcher.metrics.ts       # matcher metrics of metrics-and-alerts.md
 │   │   │   └── matcher.repository.ts    # profiles, matches, feedback (SQL)
 │   │   ├── notifier/                  # Notifier
-│   │   │   ├── notifier.router.ts       # provider webhooks
-│   │   │   ├── notifier.middleware.ts   # verify webhook signatures
-│   │   │   ├── notifier.service.ts      # send alert, retry policy, fallback channel, DLQ
-│   │   │   ├── notifier.repository.ts   # notifications, alert channels
-│   │   │   └── channels/                # alert-channel.ts, email (nodemailer), whatsapp, registry
+│   │   │   ├── notifier.router.ts       # /u/:token; later provider webhooks
+│   │   │   ├── notifier.service.ts      # send alert, unsubscribe; later fallback channel
+│   │   │   ├── unsubscribe-token.ts     # sign and verify /u/{token}
+│   │   │   ├── notifier.schemas.ts      # zod schemas
+│   │   │   ├── notifier.metrics.ts      # notifier metrics of metrics-and-alerts.md
+│   │   │   ├── notifier.repository.ts   # notifications (SQL)
+│   │   │   └── channels/                # alert-channel.ts, email.ts; later whatsapp
+│   │   ├── admin/                     # Admin pages that look across modules; no tables of its own
+│   │   │   ├── admin.router.ts          # /admin/dlq, /admin/metrics
+│   │   │   ├── admin.schemas.ts         # zod schemas
+│   │   │   └── admin.service.ts         # asks the queue and the other modules' public services
 │   │   └── accounts/                  # users, login, business profile text, channels
 │   │       ├── accounts.router.ts       # /auth, /me
 │   │       ├── accounts.service.ts      # OTP, JWT cookie, profile, channels

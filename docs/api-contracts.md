@@ -300,6 +300,8 @@ Errors
 400 UNSUBSCRIBE_LINK_INVALID   "This unsubscribe link is not valid. You can turn off alerts in Settings."
 ```
 
+With scope all the message is "You won't get Nivida alerts any more. You can turn them on again in Settings."
+
 Unsubscribing twice is fine and returns the same 200.
 
 ### POST /me/feedback/reset
@@ -313,7 +315,7 @@ Errors
 
 ## Webhooks
 
-Called by the providers, not by our frontend. Both check the provider signature before doing anything and always answer fast; the real work goes into the queue.
+Not built yet: no provider is chosen. Called by the providers, not by our frontend. Both check the provider signature before doing anything and always answer fast; the real work goes into the queue.
 
 ```
 POST /webhooks/whatsapp     header X-Hub-Signature-256: sha256=...
@@ -383,6 +385,8 @@ Errors
 
 ### Dead jobs
 
+The newest 200, newest first. A replayed job gets all its attempts again.
+
 ```
 GET /admin/dlq?topic=match.found   200
 { "items": [ { "id": 55120, "topic": "match.found", "attempts": 5,
@@ -404,8 +408,10 @@ A small JSON summary for the admin screen. The full numbers live in Prometheus (
 ```
 200 OK
 { "users": 214, "alerts_sent_24h": 1830, "alert_failure_rate_24h": 0.012,
-  "queue_pending": 37, "dead_jobs": 2, "sources_failing": ["gem"], "ai_cost_today_rupees": 118.4 }
+  "queue_pending": 37, "dead_jobs": 2, "sources_failing": ["gem"], "ai_cost_today_rupees": null }
 ```
+
+The failure rate is failed / (sent + failed) alerts of the last 24 hours, 0 when there were none. A source is failing when its last run was not ok. ai\_cost\_today\_rupees is null until the cost is stored per day; the running total is in Prometheus.
 
 ### Health and metrics
 

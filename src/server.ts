@@ -7,12 +7,14 @@ import { createApp, createMetricsApp } from './app';
 import { EnvError, loadEnv } from './config/env';
 import { createDb, pingDb } from './database/db';
 import { createAccountsModule } from './modules/accounts';
+import { createAdminModule } from './modules/admin';
 import {
   createApiJsonPlugin,
   createCollectorModule,
   createWebsitePlugin,
 } from './modules/collector';
 import { createMatcherModule } from './modules/matcher';
+import { createNotifierModule } from './modules/notifier';
 import { createProcessorModule } from './modules/processor';
 import { createSmtpMailer } from './shared/email/mailer';
 import { SiteLimiter } from './shared/http/site-limiter';
@@ -78,6 +80,17 @@ async function main(): Promise<void> {
     jwtSecret: env.JWT_SECRET,
     tenders: processor.service,
   });
+  const notifier = createNotifierModule(db, {
+    queue,
+    registry: metrics.registry,
+    mailer,
+    accounts: accounts.service,
+    tenders: processor.service,
+    matcher: matcher.service,
+    webUrl: env.FRONTEND_ORIGIN.replace(/\/$/, ''),
+    apiUrl: env.API_PUBLIC_URL.replace(/\/$/, ''),
+    linkSecret: env.JWT_SECRET,
+  });
   const collector = createCollectorModule(db, {
     jwtSecret: env.JWT_SECRET,
     queue,
@@ -89,12 +102,25 @@ async function main(): Promise<void> {
     siteLimiter,
   });
 
+  const admin = createAdminModule(db, {
+    jwtSecret: env.JWT_SECRET,
+    accounts: accounts.service,
+    collector: collector.service,
+    notifier: notifier.service,
+  });
+
   const apiHttp = createServer(
     createApp({
       env,
       metrics,
       checkDb: () => pingDb(db),
-      apiRouters: [accounts.router, collector.router, matcher.router],
+      apiRouters: [
+        accounts.router,
+        collector.router,
+        matcher.router,
+        notifier.router,
+        admin.router,
+      ],
     }),
   );
   const metricsHttp = createServer(createMetricsApp(metrics));

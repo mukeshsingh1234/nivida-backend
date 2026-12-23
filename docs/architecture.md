@@ -419,7 +419,7 @@ erDiagram
 | matches | score (REAL 0-1), reasons (TEXT\[\]), created\_at, updated\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id); index (user\_id, score) |
 | feedback | signal (relevant / not\_relevant / saved; opened and ignored are not built yet), reason (feedback\_reason, only with not\_relevant), channel (email / whatsapp / web), created\_at, updated\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id, signal); at most one of relevant and not\_relevant per user and tender. Not linked to a match: matches are replaced when the profile changes, answers stay |
 | alert\_channels | type (channel\_type), address (VARCHAR), verified, enabled (BOOLEAN), unsubscribed\_at (TIMESTAMPTZ), unsubscribed\_via (link / list\_header / whatsapp\_stop / spam\_complaint / settings), code\_hash, code\_expires\_at, code\_failed\_attempts (until verified) | PK id; FK user\_id; unique (user\_id, type) |
-| notifications | kind (new / amendment), status (notification\_status), attempts (INT), next\_retry\_at (TIMESTAMPTZ), last\_error (TEXT), idempotency\_key (CHAR 64\) | PK id; FK user\_id, channel\_id, tender\_id; unique idempotency\_key; index (status, next\_retry\_at) |
+| notifications | channel\_type, kind (new / amendment), status (notification\_status), attempts (INT), last\_error (TEXT), idempotency\_key (CHAR 64\), sent\_at, created\_at, updated\_at (TIMESTAMPTZ) | PK id; FK user\_id, channel\_id (null once the channel is removed), tender\_id; unique idempotency\_key; index (updated\_at) |
 | tender\_status\_history | from\_status, to\_status (tender\_status), event (VARCHAR), changed\_at | PK id; FK tender\_id |
 | queue\_jobs | topic (VARCHAR), payload (JSONB), status (pending / running / done / dead), attempts (INT), next\_run\_at (TIMESTAMPTZ), last\_error (TEXT), correlation\_id, created\_at | PK id; index (status, next\_run\_at); dead rows are the dead letter queue |
 
@@ -434,7 +434,7 @@ erDiagram
 | protection\_status | readable, protected, password\_supplied, login\_required, failed |
 | channel\_type | email, whatsapp, sms, telegram |
 | feedback\_reason | wrong\_area, wrong\_work, too\_big, too\_small, other |
-| notification\_status | queued, sending, sent, delivered, retrying, failed, dead |
+| notification\_status | sending, sent, delivered, retrying, dead (the waiting job itself is in queue\_jobs) |
 
 ### AI Extraction Model
 

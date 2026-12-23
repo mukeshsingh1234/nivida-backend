@@ -16,6 +16,14 @@ export type JobRow = {
 
 export type PendingStats = { topic: string; pending: number; oldestDueAgeSeconds: number };
 
+export type DeadJob = {
+  id: number;
+  topic: string;
+  attempts: number;
+  lastError: string | null;
+  failedAt: Date;
+};
+
 type Executor = Db | DbClient;
 
 /** The only SQL of the queue. Times come from the database clock (UTC), never the app's. */
@@ -140,6 +148,55 @@ export class QueueRepository {
       [leaseMs, maxAttempts],
     );
     return rowCount ?? 0;
+  }
+
+  /** The dead letter queue, newest first, for the admin page. */
+  async listDead(limit: number, topic?: string): Promise<DeadJob[]> {
+    const { rows } = await this.db.query<{
+      id: string;
+      topic: string;
+      attempts: number;
+      last_error: string | null;
+      updated_at: Date;
+    }>(
+      `SELECT id, topic, attempts, last_error, updated_at FROM queue_jobs
+       WHERE status = 'dead' AND ($2::text IS NULL OR topic = $2)
+       ORDER BY updated_at DESC, id DESC LIMIT $1`,
+      [limit, topic ?? null],
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      topic: row.topic,
+      attempts: row.attempts,
+      lastError: row.last_error,
+      failedAt: row.updated_at,
+    }));
+  }
+
+  /** Gives a dead job all its attempts again. False when it is not dead. */
+  async replayDead(id: number): Promise<boolean> {
+    const { rows } = await this.db.query<{ topic: string }>(
+      `UPDATE queue_jobs SET status = 'pending', attempts = 0, next_run_at = now(), updated_at = now()
+       WHERE id = $1 AND status = 'dead' RETURNING topic`,
+      [id],
+    );
+    if (!rows[0]) return false;
+    await this.db.query('SELECT pg_notify($1, $2)', [QUEUE_CHANNEL, rows[0].topic]);
+    return true;
+  }
+
+  async exists(id: number): Promise<boolean> {
+    const { rowCount } = await this.db.query('SELECT 1 FROM queue_jobs WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
+  }
+
+  async counts(): Promise<{ pending: number; dead: number }> {
+    const { rows } = await this.db.query<{ pending: string; dead: string }>(
+      `SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
+              count(*) FILTER (WHERE status = 'dead') AS dead
+       FROM queue_jobs WHERE status IN ('pending', 'dead')`,
+    );
+    return { pending: Number(rows[0]!.pending), dead: Number(rows[0]!.dead) };
   }
 
   /** For nivida_queue_jobs_pending and nivida_queue_oldest_pending_age_seconds. */

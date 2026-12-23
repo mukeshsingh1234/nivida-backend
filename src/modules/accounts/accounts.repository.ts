@@ -188,6 +188,19 @@ export class AccountsRepository {
     return rows.map(toChannel);
   }
 
+  async findChannel(channelId: number): Promise<AlertChannel | undefined> {
+    const { rows } = await this.db.query<ChannelRow>(
+      `SELECT ${CHANNEL_COLUMNS} FROM alert_channels WHERE id = $1`,
+      [channelId],
+    );
+    return rows[0] ? toChannel(rows[0]) : undefined;
+  }
+
+  async countUsers(): Promise<number> {
+    const { rows } = await this.db.query<{ n: string }>('SELECT count(*) AS n FROM users');
+    return Number(rows[0]!.n);
+  }
+
   /** The channel only if it belongs to the user, so nobody can reach another user's channel. */
   async findUserChannel(userId: number, channelId: number): Promise<AlertChannel | undefined> {
     const { rows } = await this.db.query<ChannelRow>(

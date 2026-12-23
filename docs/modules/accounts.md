@@ -32,7 +32,7 @@ users, alert\_channels and the OTP codes table belong to this module. Other modu
 
 | addChannel, verifyChannel, removeChannel | POST /me/channels, POST /me/channels/{id}/verify, DELETE /me/channels/{id}. The code is stored as a bcrypt hash, works for 10 minutes and stops after 5 wrong tries. Adding an unverified type again replaces the address and sends a new code |
 
-Build status: every /me/channels route is built. A WhatsApp channel is refused with a field message until a WhatsApp provider is set up. /u/{token} is built with the notifier, which also counts nivida\_unsubscribes\_total and asks for a fresh WhatsApp opt-in before a WhatsApp channel is turned on again (see [Unsubscribe](notifier.md#unsubscribe)).
+Build status: every /me/channels route is built. A WhatsApp channel is refused with a field message until a WhatsApp provider is set up. /u/{token} is in the notifier module, which uses findChannel, listChannels and unsubscribeChannel; unsubscribeChannel counts nivida\_unsubscribes\_total once per channel turned off. A fresh WhatsApp opt-in before a WhatsApp channel is turned on again comes with WhatsApp (see [Unsubscribe](notifier.md#unsubscribe)).
 
 ## Related
 

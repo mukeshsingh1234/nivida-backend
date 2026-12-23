@@ -157,6 +157,16 @@ export class AccountsService {
     return updated ? ok(updated) : err(new UnauthenticatedError());
   }
 
+  /** Public service for the notifier: any channel, because its signed link is the permission. */
+  findChannel(channelId: number): Promise<AlertChannel | undefined> {
+    return this.deps.repo.findChannel(channelId);
+  }
+
+  /** Public service for the admin page. */
+  countUsers(): Promise<number> {
+    return this.deps.repo.countUsers();
+  }
+
   /** The user's alert channels, with unsubscribed_at / unsubscribed_via (null while on). */
   async listChannels(userId: number): Promise<Result<AlertChannel[], AppError>> {
     return ok(await this.deps.repo.listChannels(userId));
@@ -269,8 +279,13 @@ export class AccountsService {
     channelId: number,
     via: UnsubscribeVia,
   ): Promise<Result<AlertChannel, AppError>> {
-    const channel = await this.deps.repo.unsubscribeChannel(channelId, via, this.now());
+    const at = this.now();
+    const channel = await this.deps.repo.unsubscribeChannel(channelId, via, at);
     if (!channel) return err(new AppError('UNSUBSCRIBE_LINK_INVALID'));
+    // A second call keeps the first time, and is not counted again.
+    if (channel.unsubscribedAt?.getTime() === at.getTime()) {
+      this.deps.metrics.unsubscribes.inc({ channel: channel.type, via });
+    }
     logger.info('channel unsubscribed', { channel_id: channel.id, channel: channel.type, via });
     return ok(channel);
   }
