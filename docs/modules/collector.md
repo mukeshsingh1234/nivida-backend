@@ -252,7 +252,7 @@ Rules the code adds to the design:
 * Turning a source on again (PATCH status active) sets consecutive\_failures back to 0, so the circuit breaker starts again.
 * If an admin pauses a source while it runs, the run is still recorded and the source stays paused.
 * tender.collected.closing\_at is the text the portal shows; the processor parses it.
-* When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. No alert rule watches that gauge yet (open point for metrics-and-alerts.md).
+* When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. The SourcePaused alert rule watches that gauge ([metrics and alerts](../metrics-and-alerts.md), [runbook](../runbooks/SourcePaused.md)).
 
 Not built yet: the browser plugin, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
 
