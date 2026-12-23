@@ -93,7 +93,7 @@ Each module adds a few metrics that only make sense for it. They are created in 
 
 ## Alert rules
 
-We alert on what the user would feel (errors, slow pages, late alerts, missing tenders), not on every internal number. All rules live in ops/prometheus/rules/nivida.yml. The numbers below are where we start; after the first month we will tune them from real data.
+We alert on what the user would feel (errors, slow pages, late alerts, missing tenders), not on every internal number. All rules live in ops/prometheus/rules/nivida.yml. Built so far: SourcePaused; the other rules, Prometheus and Alertmanager are not set up yet, so no alert is sent to anyone yet. The numbers below are where we start; after the first month we will tune them from real data.
 
 | Alert | Expression | For | Severity | What to check first |
 | :---- | :---- | :---- | :---- | :---- |
@@ -105,6 +105,7 @@ We alert on what the user would feel (errors, slow pages, late alerts, missing t
 | DeadJobs | increase(nivida\_queue\_jobs\_processed\_total{outcome="dead"}\[1h\]) \> 10 | 0m | warning | Admin DLQ page, last\_error |
 | SourceBlocked | increase(nivida\_collector\_runs\_total{status="blocked"}\[1h\]) \>= 3 | 0m | warning | Portal blocked our IP or added a captcha |
 | SourceStale | time() \- nivida\_collector\_last\_success\_timestamp\_seconds \> 21600 and nivida\_collector\_source\_paused \== 0 | 10m | critical | No new tenders from this portal for 6 hours |
+| SourcePaused | nivida\_collector\_source\_paused \== 1 and on (source) sum by (source) (increase(nivida\_collector\_runs\_total{status\!="ok"}\[1d\])) \> 0 | 0m | warning | The circuit breaker paused the source after 5 failed runs: last runs and their error, then resume it. Also fires when an admin pauses a source that failed in the last day |
 | LayoutChanged | increase(nivida\_collector\_runs\_total{status="layout\_changed"}\[30m\]) \> 0 | 0m | warning | Portal HTML changed; fix the adapter selectors |
 | AlertFailureRate | sum(rate(nivida\_alerts\_sent\_total{outcome="failed"}\[1h\])) / sum(rate(nivida\_alerts\_sent\_total\[1h\])) \> 0.10 | 15m | critical | WhatsApp or email provider status, template approval |
 | AlertTooLate | histogram\_quantile(0.95, sum by (le) (rate(nivida\_alert\_delay\_seconds\_bucket\[1h\]))) \> 1800 | 30m | warning | NFR-4 at risk; queue backlog or slow AI |
@@ -131,5 +132,5 @@ Alertmanager groups alerts by alertname and source, waits 30 seconds before the 
 
 ```
 * Every alert has a runbook_url label pointing to docs/runbooks/<AlertName>.md with the first three things to check.
-* Rules are checked in CI with promtool check rules and promtool test rules, using small test series for each alert.
+* Rules are checked in CI with promtool check rules and promtool test rules, using small test series for each alert (ops/prometheus/tests/nivida.test.yml).
 ```

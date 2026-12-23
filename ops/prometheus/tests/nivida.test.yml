@@ -1,0 +1,43 @@
+# promtool test rules ops/prometheus/tests/nivida.test.yml
+rule_files:
+  - ../rules/nivida.yml
+evaluation_interval: 1m
+tests:
+  - name: the circuit breaker pauses a source, then an admin resumes it
+    interval: 10m
+    input_series:
+      - series: 'nivida_collector_runs_total{source="uktenders", status="blocked"}'
+        values: '1 2 3 4 5x20'
+      - series: 'nivida_collector_source_paused{source="uktenders"}'
+        values: '0 0 0 0 1x10 0x10'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SourcePaused
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: SourcePaused
+        exp_alerts:
+          - exp_labels:
+              source: uktenders
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SourcePaused.md
+            exp_annotations:
+              summary: 'Source uktenders is paused after failed runs; no new tenders from it'
+      - eval_time: 3h
+        alertname: SourcePaused
+        exp_alerts: []
+  - name: an admin pauses a healthy source while another one fails
+    interval: 10m
+    input_series:
+      - series: 'nivida_collector_runs_total{source="gem", status="ok"}'
+        values: '1+1x20'
+      - series: 'nivida_collector_source_paused{source="gem"}'
+        values: '0 1x20'
+      - series: 'nivida_collector_runs_total{source="cppp", status="failed"}'
+        values: '1+1x20'
+      - series: 'nivida_collector_source_paused{source="cppp"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: SourcePaused
+        exp_alerts: []

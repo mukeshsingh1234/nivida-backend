@@ -26,6 +26,20 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  alert-rules:
+    name: Prometheus alert rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: promtool check rules and test rules
+        run: |
+          promtool() {
+            docker run --rm -v "$PWD/ops/prometheus:/ops:ro" --entrypoint promtool prom/prometheus:v3.1.0 "$@"
+          }
+          promtool check rules /ops/rules/nivida.yml
+          promtool test rules /ops/tests/nivida.test.yml
+
   integration:
     name: Integration tests and coverage (Testcontainers)
     needs: check

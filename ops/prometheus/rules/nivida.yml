@@ -1,0 +1,17 @@
+# Alert rules of docs/metrics-and-alerts.md (Alert rules). Tested by ../tests/nivida.test.yml.
+# The other rules of that table are added here with the monitoring setup.
+groups:
+  - name: collector
+    rules:
+      # The gauge is also 1 when an admin pauses a source, so a failed run in the last day is
+      # needed too. SourceStale ignores paused sources, so nothing else reports this.
+      - alert: SourcePaused
+        expr: >-
+          nivida_collector_source_paused == 1
+          and on (source)
+          sum by (source) (increase(nivida_collector_runs_total{status!="ok"}[1d])) > 0
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SourcePaused.md
+        annotations:
+          summary: 'Source {{ $labels.source }} is paused after failed runs; no new tenders from it'

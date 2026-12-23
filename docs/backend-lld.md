@@ -77,6 +77,7 @@ nivida-backend/
 │   ├── integration/                  # Testcontainers PostgreSQL + Supertest
 │   ├── e2e/                          # API-level flows on the full docker stack
 │   └── fixtures/                     # saved portal pages, JSON responses, sample PDFs
+├── ops/prometheus/                   # alert rules (rules/nivida.yml) and their promtool tests
 ├── Dockerfile   docker-compose.yml   # app, postgres (pgvector), minio, mailpit
 ├── package.json   tsconfig.json   jest.config.mjs   eslint.config.mjs   .env.example
 └── .github/workflows/ci.yml
