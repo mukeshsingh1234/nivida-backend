@@ -6,6 +6,8 @@ import type { LlmClient } from '../../shared/ai/llm.client';
 import type { OcrClient } from '../../shared/ai/ocr.client';
 import type { SiteLimiter } from '../../shared/http/site-limiter';
 import type { ObjectStore } from '../../shared/storage/object-store';
+import { createHousekeeping } from './housekeeping';
+import type { Housekeeping } from './housekeeping';
 import { createProcessorMetrics } from './processor.metrics';
 import { ProcessorRepository } from './processor.repository';
 import { ProcessorService } from './processor.service';
@@ -26,7 +28,7 @@ export type ProcessorModuleDeps = {
   /** Without it scanned pages have no text. */
   ocr?: OcrClient;
 } & Pick<DocumentFetcherDeps, 'allowAddress'>;
-export type ProcessorModule = { service: ProcessorService };
+export type ProcessorModule = { service: ProcessorService; housekeeping: Housekeeping };
 
 /** Wires the processor module and subscribes it to tender.collected. Call before queue.start(). */
 export function createProcessorModule(db: Db, deps: ProcessorModuleDeps): ProcessorModule {
@@ -44,5 +46,5 @@ export function createProcessorModule(db: Db, deps: ProcessorModuleDeps): Proces
     }),
   });
   deps.queue.subscribe('tender.collected', 'processor', (job) => service.handleCollected(job));
-  return { service };
+  return { service, housekeeping: createHousekeeping(service) };
 }

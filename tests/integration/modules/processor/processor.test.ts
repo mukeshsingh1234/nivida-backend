@@ -171,22 +171,6 @@ describe('processor on PostgreSQL', () => {
     expect(await lastSeen()).toEqual(new Date('2026-12-23T10:03:00Z'));
   });
 
-  it('a change of an open tender goes to the dead letter queue and changes nothing', async () => {
-    const { collect } = makeProcessor();
-    await collect(payload());
-    await db.query("UPDATE tenders SET status = 'open'");
-
-    const same = payload({ collected_at: '2026-12-23T10:03:00Z' });
-    expect((await collect(same)).isOk()).toBe(true);
-    expect(await lastSeen()).toEqual(new Date('2026-12-23T10:03:00Z'));
-
-    const changed = payload({ title: 'Road work 2', collected_at: '2026-12-24T10:03:00Z' });
-    const result = await collect(changed);
-    expect(result._unsafeUnwrapErr()).toMatchObject({ kind: 'permanent' });
-    expect(await tenderRows()).toMatchObject([{ title: 'Road work' }]);
-    expect(await lastSeen()).toEqual(new Date('2026-12-23T10:03:00Z'));
-  });
-
   it.each([
     ['a payload that is not valid', { title: '' }, /not valid: title/],
     ['an unknown source', { source_id: 99 }, /source 99 does not exist/],
@@ -427,6 +411,119 @@ describe('processor on PostgreSQL', () => {
       await collect(payload(renamed));
       expect(requests).toHaveLength(2);
       expect(await aiRows()).toHaveLength(1);
+    });
+
+    describe('changes of a tender that users can see', () => {
+      const published = async () =>
+        (
+          await db.query<{ topic: string; payload: unknown }>(
+            `SELECT topic, payload FROM queue_jobs WHERE topic LIKE 'tender.%' ORDER BY id`,
+          )
+        ).rows;
+      const next = (over: Record<string, unknown>, day = 23) =>
+        payload({ collected_at: `2026-12-${day}T10:03:00Z`, ...over });
+
+      it('a new closing date makes a version, keeps the AI result and downloads nothing', async () => {
+        const { llm, requests } = fakeLlm(answer);
+        const { collect, service, results } = makeProcessor(llm);
+        await collect(payload());
+        requested.length = 0;
+        const changed = next({ closing_at: '06-Jan-2027 03:00 PM' });
+        expect((await collect(changed)).isOk()).toBe(true);
+        expect((await collect(changed)).isOk()).toBe(true); // the same job again changes nothing
+
+        expect(requests).toHaveLength(1);
+        expect(requested).toEqual([]);
+        expect(await tenderRows()).toMatchObject([
+          { status: 'open', current_version: 2, closing_at: new Date('2027-01-06T09:30:00Z') },
+        ]);
+        expect(await published()).toEqual([
+          {
+            topic: 'tender.created',
+            payload: { correlation_id: 'run-1', tender_id: 1, version_no: 1 },
+          },
+          {
+            topic: 'tender.amended',
+            payload: { correlation_id: 'run-1', tender_id: 1, version_no: 2 },
+          },
+        ]);
+        expect(await results()).toContain('result="amended"} 1');
+        const detail = await service.findTender(1);
+        expect(detail).toMatchObject({
+          value: 2450000.5,
+          summary: 'Road work near Kalsi.',
+          amendments: [{ change: 'closing date moved to 6 Jan 2027' }],
+        });
+        expect(detail!.documents).toHaveLength(2);
+      });
+
+      it('a new document is downloaded and the AI reads the tender again', async () => {
+        const { llm, requests } = fakeLlm(answer);
+        const { collect, service } = makeProcessor(llm);
+        await collect(payload());
+        requested.length = 0;
+        await collect(next({ document_urls: [...payload().document_urls, `${portal.url}/3.pdf`] }));
+        expect(requested).toEqual(['/3.pdf']);
+        expect(requests).toHaveLength(2);
+        expect((await service.findTender(1))!.amendments).toMatchObject([
+          { change: '1 new document' },
+        ]);
+        const { rows } = await db.query(
+          `SELECT v.version_no, count(d.id)::int AS documents
+           FROM tender_versions v JOIN tender_documents d ON d.version_id = v.id
+           GROUP BY 1 ORDER BY 1`,
+        );
+        expect(rows).toEqual([
+          { version_no: 1, documents: 2 },
+          { version_no: 2, documents: 3 },
+        ]);
+      });
+
+      it('an AI that fails holds a change back only until the last attempt', async () => {
+        const good = fakeLlm(answer).llm;
+        let broken = false;
+        const { collect } = makeProcessor({
+          completeJson: (request) =>
+            broken
+              ? Promise.resolve(err(new LlmError('timeout', 'no answer')))
+              : good.completeJson(request),
+        });
+        await collect(payload({ document_urls: [] }));
+        broken = true;
+        const renamed = next({ title: 'Bridge', document_urls: [] });
+        expect((await collect(renamed)).isErr()).toBe(true);
+        expect(await tenderRows()).toMatchObject([{ status: 'amended', title: 'Bridge' }]);
+        const both = next({ title: 'Big bridge', document_urls: [] }, 24);
+        expect((await collect(both, 5)).isOk()).toBe(true);
+        expect(await tenderRows()).toMatchObject([{ status: 'open', current_version: 2 }]);
+      });
+
+      it('closes expired tenders; only a date in the future opens one again', async () => {
+        const { collect, service } = makeProcessor(fakeLlm(answer).llm);
+        await collect(payload({ closing_at: '01-Jan-2020 03:00 PM' }));
+        await collect(payload({ external_id: 'later', closing_at: '01-Jan-2099 03:00 PM' }));
+        const statuses = async () => (await tenderRows()).map((row) => row.status);
+        expect(await service.closeExpired()).toBe(1);
+        expect(await service.closeExpired()).toBe(0);
+        expect(await statuses()).toEqual(['closed', 'open']);
+
+        await collect(next({ closing_at: '02-Jan-2020 03:00 PM' }));
+        expect(await statuses()).toEqual(['closed', 'open']);
+        await collect(next({ closing_at: '01-Jan-2099 03:00 PM' }, 24));
+        expect(await statuses()).toEqual(['open', 'open']);
+        expect((await service.findTender(1))!.amendments).toHaveLength(2);
+      });
+
+      it('opens an amended tender whose job was lost', async () => {
+        const { collect, service } = makeProcessor(fakeLlm(answer).llm);
+        await collect(payload({ document_urls: [] }));
+        await db.query(`UPDATE tenders SET status = 'amended'`);
+        await service.finishStuckAmendments();
+        expect(await tenderRows()).toMatchObject([{ status: 'amended' }]);
+        await db.query(`UPDATE tenders SET updated_at = now() - interval '7 hours'`);
+        await service.finishStuckAmendments();
+        expect(await tenderRows()).toMatchObject([{ status: 'open' }]);
+      });
     });
 
     it.each([

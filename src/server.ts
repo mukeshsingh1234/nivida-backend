@@ -148,6 +148,7 @@ async function main(): Promise<void> {
     .catch((error: unknown) => logger.error('object storage is not ready', { error }));
   await queue.start();
   await processor.service.openReadTenders();
+  processor.housekeeping.start();
   await collector.service.initMetrics();
   collector.scheduler.start();
   logger.info('server started', { port: env.PORT, metrics_port: env.METRICS_PORT });
@@ -156,6 +157,7 @@ async function main(): Promise<void> {
     logger.info('shutting down', { signal });
     await Promise.all([close(apiHttp), close(metricsHttp)]);
     await collector.scheduler.stop();
+    await processor.housekeeping.stop();
     await queue.stop();
     store.close();
     await db.end();

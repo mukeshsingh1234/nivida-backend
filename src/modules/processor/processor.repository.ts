@@ -5,6 +5,7 @@ import type {
   ProtectionStatus,
   StoredTender,
   TenderAi,
+  TenderChange,
 } from './processor.types';
 import type { AiInput } from './stages/ai-prompt';
 import { documentName, fromAi, portalName } from './tender-view';
@@ -154,6 +155,66 @@ export class ProcessorRepository {
     await this.setDocuments(tx, id, tender.documentUrls);
   }
 
+  /** Starts the next version with the documents of the current one; failed files are tried again. */
+  async addVersion(tx: DbClient, id: number): Promise<void> {
+    await tx.query(
+      `WITH added AS (
+         INSERT INTO tender_versions (tender_id, version_no)
+         SELECT id, current_version + 1 FROM tenders WHERE id = $1
+         RETURNING id
+       )
+       INSERT INTO tender_documents
+         (version_id, url, storage_path, sha256, size_bytes, protection_status, extracted_text)
+       SELECT added.id, d.url, d.storage_path, d.sha256, d.size_bytes, d.protection_status,
+              d.extracted_text
+       FROM added, tenders t
+       JOIN tender_versions v ON v.tender_id = t.id AND v.version_no = t.current_version
+       JOIN tender_documents d ON d.version_id = v.id
+       WHERE t.id = $1 AND d.protection_status <> 'failed'
+       ORDER BY d.id`,
+      [id],
+    );
+    await tx.query('UPDATE tenders SET current_version = current_version + 1 WHERE id = $1', [id]);
+  }
+
+  async addChanges(tx: DbClient, id: number, changes: TenderChange[]): Promise<void> {
+    await tx.query(
+      `UPDATE tender_versions v
+       SET changes_json = coalesce(v.changes_json, '[]'::jsonb) || $2::jsonb
+       FROM tenders t
+       WHERE t.id = $1 AND v.tender_id = t.id AND v.version_no = t.current_version`,
+      [id, JSON.stringify(changes)],
+    );
+  }
+
+  /** New listing data next to what the AI read, which stays valid. */
+  async updateListing(tx: DbClient, id: number, tender: NormalizedTender): Promise<void> {
+    await tx.query(
+      `UPDATE tenders SET title = $2, organisation = $3, state = coalesce($4, state),
+         closing_at = coalesce($5, closing_at), fingerprint = $6, updated_at = now()
+       WHERE id = $1`,
+      [id, tender.title, tender.organisation, tender.state, tender.closingAt, tender.fingerprint],
+    );
+    await this.setDocuments(tx, id, tender.documentUrls);
+  }
+
+  async listExpired(now: Date): Promise<number[]> {
+    const { rows } = await this.db.query<{ id: string }>(
+      `SELECT id FROM tenders WHERE status = 'open' AND closing_at < $1 ORDER BY id`,
+      [now],
+    );
+    return rows.map((row) => Number(row.id));
+  }
+
+  /** Amended tenders that nothing has touched since this time. */
+  async listStuckAmendments(before: Date): Promise<number[]> {
+    const { rows } = await this.db.query<{ id: string }>(
+      `SELECT id FROM tenders WHERE status = 'amended' AND updated_at < $1 ORDER BY id`,
+      [before],
+    );
+    return rows.map((row) => Number(row.id));
+  }
+
   /** Changes the status only if it is still `from`. Returns false when it is not. */
   async updateStatus(
     tx: DbClient,
@@ -272,15 +333,18 @@ export class ProcessorRepository {
     );
   }
 
-  /** The status of a tender whose AI result is saved, locked; undefined without a result. */
-  async lockReadTender(tx: DbClient, id: number): Promise<TenderStatus | undefined> {
-    const { rows } = await tx.query<{ status: TenderStatus }>(
-      `SELECT t.status FROM tenders t
-       WHERE t.id = $1 AND EXISTS (SELECT 1 FROM tender_ai a WHERE a.tender_id = t.id)
-       FOR UPDATE OF t`,
+  /** Status and version of a tender, locked, and whether its AI result is saved. */
+  async lockTender(
+    tx: DbClient,
+    id: number,
+  ): Promise<{ status: TenderStatus; version: number; read: boolean } | undefined> {
+    const { rows } = await tx.query<{ status: TenderStatus; version: number; read: boolean }>(
+      `SELECT t.status, t.current_version AS version,
+              EXISTS (SELECT 1 FROM tender_ai a WHERE a.tender_id = t.id) AS read
+       FROM tenders t WHERE t.id = $1 FOR UPDATE OF t`,
       [id],
     );
-    return rows[0]?.status;
+    return rows[0];
   }
 
   /** Received tenders the AI has read, for example before the last pipeline stage existed. */
@@ -356,9 +420,13 @@ export class ProcessorRepository {
        ORDER BY first_seen_at`,
       [id],
     );
-    const amendments = await this.db.query<{ created_at: Date; ai_change_note: string }>(
-      `SELECT created_at, ai_change_note FROM tender_versions
-       WHERE tender_id = $1 AND version_no > 1 AND ai_change_note IS NOT NULL
+    const amendments = await this.db.query<{ created_at: Date; change: string }>(
+      `SELECT created_at, change
+       FROM tender_versions v,
+         LATERAL (SELECT coalesce(v.ai_change_note, string_agg(c.value ->> 'text', '; ' ORDER BY n))
+                    AS change
+                  FROM jsonb_array_elements(v.changes_json) WITH ORDINALITY AS c(value, n)) AS note
+       WHERE tender_id = $1 AND version_no > 1 AND change IS NOT NULL
        ORDER BY version_no DESC`,
       [id],
     );
@@ -375,7 +443,7 @@ export class ProcessorRepository {
         protection: protection ?? 'failed',
       })),
       sources: sources.rows.map(({ url }) => ({ portal: portalName(url), url })),
-      amendments: amendments.rows.map((a) => ({ at: a.created_at, change: a.ai_change_note })),
+      amendments: amendments.rows.map((a) => ({ at: a.created_at, change: a.change })),
     };
   }
 

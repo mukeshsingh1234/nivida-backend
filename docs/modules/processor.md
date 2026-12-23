@@ -209,7 +209,11 @@ Rules the code adds to the design:
 * **State.** The state code (UK, UP, as in the API) of the one state the organisation's name contains. Central bodies and names with two states get null until the AI stage reads the location.
 * **Fingerprint.** SHA-256 of title, organisation and value without case, spaces and punctuation; the value is empty until it is known. It is only stored. Tenders of two sources are **not** merged on it: many different tenders share a short title and a department, and [duplicate detection](../duplicate-detection.md) puts keeping tenders apart first.
 * **Seen again.** An unchanged tender only moves tender\_sources.last\_seen\_at. A tender that changed while it is still received is updated in place, because no user has seen it. A job older than last\_seen\_at is ignored, so a late retry cannot bring old data back.
-* **Changed after received.** Amendments are not built yet. Such a job goes to the dead letter queue with "amendments are not built yet", so the change is kept and can be replayed.
+* **Changed after received.** A new title, department, closing date or document list of a tender users can see is an amendment:
+  * A new row in tender\_versions keeps the change list (changes\_json), written with fixed rules, for example "closing date moved to 6 Jan 2027". The tender page shows it. Documents that stay are copied to the new version and not downloaded again.
+  * The tender is amended while the pipeline runs, and then open again; tender.amended is published in the same transaction. A second change before that goes into the same version.
+  * The AI reads the tender again only when the title, department or documents changed. When it still fails in the last attempt, or refuses, the change is applied without it: value, EMD and summary are then empty.
+  * A closed tender opens again only when its new closing date is in the future. Otherwise it, like a cancelled or awarded one, keeps its status and only gets the version.
 * A payload that is not valid, or an unknown source, is a permanent error.
 
 How documents are downloaded:
@@ -250,7 +254,9 @@ Not built yet in this stage: the cache by document hash across tenders, and LGD 
 
 After the AI stage the tender is opened (pipeline\_finished) and tender.created is published in the same transaction. A tender the AI has not read stays received and nobody sees it. At start-up, tenders that were read earlier but are still received are opened too.
 
-Not built yet: stage 7 (embedding), the amendment flow, duplicate detection across sources and the hourly closing job. Until the closing job exists, lists leave out tenders whose closing date has passed. Tenders saved as received before the AI stage was switched on are not read by themselves: their tender.collected jobs are done.
+**Housekeeping** (`housekeeping.ts`) runs at start-up and every hour. It closes open tenders whose closing date has passed (closing\_passed), and opens tenders that have been amended for more than 6 hours because their job was lost.
+
+Not built yet: stage 7 (embedding), change notes written by the AI, a new file under an unchanged URL, cancellation and award notices, and duplicate detection across sources. Tenders saved as received before the AI stage was switched on are not read by themselves: their tender.collected jobs are done.
 
 ## Related
 

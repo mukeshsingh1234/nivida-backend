@@ -42,7 +42,7 @@ The modules talk through a queue in PostgreSQL. A failed job is tried again; aft
 | :---- | :---- |
 | accounts | Login with an email code, sessions, name and phone, email alert channels with a verification code |
 | collector | Sources managed by an admin, scheduler, website and JSON API plugins, change detection, rate limit per site, circuit breaker, daily purge |
-| processor | Saves tenders and their history, downloads documents, detects locked files, reads text, converts Kruti Dev, OCR for scanned pages, AI summary and fields |
+| processor | Saves tenders and their history, downloads documents, detects locked files, reads text, converts Kruti Dev, OCR for scanned pages, AI summary and fields, new versions when a tender changes, hourly closing of expired tenders |
 | matcher | Business profile, ranked recommendations with reasons, tender page, saved tenders, feedback and reset |
 | notifier | Email alerts with feedback and unsubscribe links; an alert is not sent twice |
 | admin | Failed jobs with replay, summary numbers |
@@ -55,7 +55,7 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 | :---- | :---- |
 | Lint, types, build | Pass |
 | Unit tests | 457 pass |
-| Integration tests on a real PostgreSQL | 143 pass in CI |
+| Integration tests on a real PostgreSQL | 147 pass |
 | Web app against this backend | 20 browser tests pass |
 | Compiled server on an empty database | Migrations, login and business profile work; the server stops cleanly |
 
@@ -74,8 +74,6 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 | :---- | :---- |
 | A portal that is collected reliably | Without one there are no tenders. It needs a browser plugin or agreed access from a portal |
 | `ANTHROPIC_API_KEY`, and a check on real tenders | A tender the AI has not read stays hidden from users |
-| Changes to a tender that is already open | Such a job goes to the dead letter queue; the tender keeps its old data, also its old closing date. A first version is on the branch `feat/recommendations` |
-| Closing expired tenders | They are left out of lists but keep the status open. Also on that branch |
 | Deployment | Runs only on a developer machine: server, domain, HTTPS, email provider, storage and backups are not set up |
 | Package warnings | `npm audit` reports 8 high and 1 moderate, all through cheerio, which reads portal pages. Most are about pages that use too much CPU. The fix npm offers is a downgrade to an old version, so wait for a new cheerio release |
 
