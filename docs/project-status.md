@@ -89,4 +89,4 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 
 ## Run it
 
-See [Getting started](../README.md#getting-started), then start the web app from its own repository. A new database has no tenders, so the dashboard is empty until a source is active and the AI key is set.
+See [Getting started](../README.md#getting-started), then start the web app from its own repository. A new database has no tenders, so the dashboard is empty until a source is active and the AI key is set. To show the app without them, run `npm run seed:demo`: it adds 15 made-up tenders marked DEMO.

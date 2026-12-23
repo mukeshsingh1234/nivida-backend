@@ -39,6 +39,7 @@ Sign in locally: `POST /api/v1/auth/otp/request` with `{"email": "you@example.co
 | `npm run dev` | Start the app with reload (tsx) |
 | `npm run build` / `npm start` | Compile to `dist/` / run the compiled app |
 | `npm run migrate` | Apply pending SQL migrations from `src/database/migrations` |
+| `npm run seed:demo` | Put 15 made-up tenders, marked DEMO, in the local database; `-- --remove` takes them out |
 | `npm run lint` | ESLint (including layer and module rules) and Prettier check |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | Unit tests |
