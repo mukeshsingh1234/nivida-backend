@@ -58,7 +58,7 @@ nivida-backend/
 │   │   │   ├── processor.schemas.ts     # tender.collected payload (zod)
 │   │   │   ├── processor.metrics.ts     # processor metrics of metrics-and-alerts.md
 │   │   │   ├── tender-status.ts         # the allowed moves between tender states
-│   │   │   └── stages/                  # normalize.ts, download-documents.ts, inspect-file.ts, extract-text.ts, pdf.ts; later identify, amendment, download,
+│   │   │   └── stages/                  # normalize.ts, download-documents.ts, inspect-file.ts, extract-text.ts, pdf.ts, ai-prompt.ts, ai-schema.ts, ai-extract.ts; later identify, amendment, download,
 │   │   │                                # extract-text, ai-extract, embed, save-publish
 │   │   ├── matcher/                   # Matching, recommendation, feedback
 │   │   │   ├── matcher.router.ts        # recommendations, feedback, /f/:token

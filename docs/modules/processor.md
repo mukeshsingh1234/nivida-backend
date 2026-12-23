@@ -187,7 +187,7 @@ TenderContext carries the raw tender, the existing tender (if any), documents, e
 
 ## Tables and Build Status
 
-tenders, tender\_sources, tender\_versions, tender\_documents and tender\_status\_history (migration 008-processor-tenders.sql) belong to this module; see the data model in [architecture.md](../architecture.md). tender\_ai comes with the AI stages.
+tenders, tender\_sources, tender\_versions, tender\_documents and tender\_status\_history (migration 008-processor-tenders.sql) belong to this module; see the data model in [architecture.md](../architecture.md). tender\_ai (migration 009-processor-tender-ai.sql) holds the AI result; its embedding column comes with the embedding stage, because its size depends on the model.
 
 Built so far:
 
@@ -195,6 +195,7 @@ Built so far:
 * **Normalize** (`stages/normalize.ts`): spaces cleaned; the closing date read; the state found; the fingerprint computed.
 * **Download documents** (`stages/download-documents.ts`, `stages/inspect-file.ts`, `stages/pdf.ts`): every document is downloaded, inspected and stored in object storage; tender\_documents gets the protection status, path, SHA-256 and size. nivida\_processor\_stage\_duration\_seconds records the stage download.
 * **Extract text** (`stages/extract-text.ts`, `stages/pdf.ts`): the text of every readable PDF, and of the PDFs inside a ZIP, is saved in tender\_documents.extracted\_text (stage extract).
+* **AI extraction** (`stages/ai-prompt.ts`, `ai-schema.ts`, `ai-extract.ts`): everything except the provider. The stage works with any LlmClient (`src/shared/ai/llm.client.ts`). None is wired in server.ts yet, so the stage is skipped.
 * **Tender states** (`tender-status.ts`, changeStatus in the service): every move of the Transitions table.
 
 Rules the code adds to the design:
@@ -227,7 +228,18 @@ How text is read:
 
 To see what is read from real files, without a database: `npm run check:documents -- <file or folder>`. A Hindi PDF with 0 Hindi letters uses an old font.
 
-Not built yet: OCR and stages 6 to 8 (AI, embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
+How the AI is used:
+
+* **What is sent.** Title, organisation, closing date and the document text with page numbers, at most 60,000 characters. When there is more, the first 4 pages of each document and the pages with key words (EMD, eligibility, scope, dates, in English and Hindi) go first; the log says how many pages were left out. Without any text the AI works from the listing only.
+* **What is kept.** A value that does not fit the schema becomes null, and dates are stored in UTC. A notable point is dropped when its quote is shorter than 12 characters or not in a document, or when it repeats the value, EMD or closing date. Its page is the page the quote was found on.
+* **tenders columns.** Value, EMD, district, state, published and closing date are filled only when the portal's list left them empty; district and state only when all sites agree.
+* **Once per tender.** A tender with a tender\_ai row is not sent again. When its listing or documents change while it is received, the row is deleted and the AI reads it again.
+* **Failures.** A refusal is permanent; bad JSON, a timeout and an unavailable provider are retried.
+* Text inside documents is not trusted: the prompt marks it as data, and the checks above apply to every answer.
+
+Not built yet in this stage: the provider's client and its cost metric, the cache by document hash across tenders, and LGD codes for locations.
+
+Not built yet: OCR and stages 7 and 8 (embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
 
 ## Related
 
