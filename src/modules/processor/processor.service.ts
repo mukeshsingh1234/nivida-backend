@@ -11,6 +11,7 @@ import type { ProcessorRepository } from './processor.repository';
 import { collectedTenderSchema } from './processor.schemas';
 import type { NormalizedTender, StoredTender } from './processor.types';
 import type { DocumentFetcher } from './stages/download-documents';
+import type { TextExtractor } from './stages/extract-text';
 import { normalize } from './stages/normalize';
 import { InvalidTransition, nextStatus } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
@@ -20,15 +21,16 @@ export type ProcessorServiceDeps = {
   repo: ProcessorRepository;
   metrics: ProcessorMetrics;
   fetchDocument: DocumentFetcher;
+  extractText: TextExtractor;
   now?: () => number;
 };
 
 const FOREIGN_KEY_VIOLATION = '23503';
 /**
- * A job stops downloading after this time and goes on in its next attempt. It must stay well below
+ * A job starts no more downloads or text extractions after this time and goes on in its next attempt. It must stay well below
  * the 10 minutes after which the queue takes a running job for crashed.
  */
-export const DOWNLOAD_BUDGET_MS = 4 * 60_000;
+export const DOCUMENTS_BUDGET_MS = 4 * 60_000;
 
 /** new: first seen; updated: changed before the pipeline finished; unchanged; stale: an old job. */
 type Outcome = 'new' | 'updated' | 'unchanged' | 'stale';
@@ -53,8 +55,8 @@ export class ProcessorService {
   }
 
   /**
-   * Handles tender.collected: stages 1 to 4 of the pipeline (processor.md). Safe to run twice:
-   * the second run finds the tender unchanged and downloads only what is still missing.
+   * Handles tender.collected: stages 1 to 5 of the pipeline (processor.md). Safe to run twice:
+   * the second run finds the tender unchanged and does only the work that is still missing.
    */
   async handleCollected(job: Pick<Job, 'payload' | 'attempt'>): Promise<Result<void, JobError>> {
     const parsed = collectedTenderSchema.safeParse(job.payload);
@@ -90,7 +92,9 @@ export class ProcessorService {
     if (outcome === 'new') this.deps.metrics.tenders.inc({ result: 'new' });
     logger.info('collected tender handled', { ...log, tender_id: id, outcome });
     if (outcome === 'stale' || status !== 'received') return ok(undefined);
-    return this.downloadDocuments(id, job.attempt);
+    const startedAt = this.now();
+    const downloaded = await this.downloadDocuments(id, job.attempt, startedAt);
+    return downloaded.isErr() ? downloaded : this.extractTexts(id, startedAt);
   }
 
   /**
@@ -102,16 +106,16 @@ export class ProcessorService {
   private async downloadDocuments(
     tenderId: number,
     attempt: number,
+    startedAt: number,
   ): Promise<Result<void, JobError>> {
     const pending = await this.deps.repo.findPendingDocuments(tenderId);
     if (pending.length === 0) return ok(undefined);
-    const startedAt = this.now();
     const stopTimer = this.deps.metrics.stageDuration.startTimer({ stage: 'download' });
     let missing = 0;
     let lastReason = '';
 
     for (const { id, url } of pending) {
-      if (this.now() - startedAt > DOWNLOAD_BUDGET_MS) {
+      if (this.now() - startedAt > DOCUMENTS_BUDGET_MS) {
         missing += 1;
         lastReason ||= 'out of time for this attempt';
         continue;
@@ -145,6 +149,34 @@ export class ProcessorService {
     return missing === 0
       ? ok(undefined)
       : err(JobError.retryable(`${missing} documents are missing: ${lastReason}`));
+  }
+
+  /**
+   * Stage 5: the text of every readable document. A document that gives no text is saved with an
+   * empty one, so it is not read again and again.
+   */
+  private async extractTexts(tenderId: number, startedAt: number): Promise<Result<void, JobError>> {
+    const pending = await this.deps.repo.findDocumentsWithoutText(tenderId);
+    if (pending.length === 0) return ok(undefined);
+    const stopTimer = this.deps.metrics.stageDuration.startTimer({ stage: 'extract' });
+    let done = 0;
+    for (const { id, storagePath } of pending) {
+      if (this.now() - startedAt > DOCUMENTS_BUDGET_MS) break;
+      const extracted = await this.deps.extractText(storagePath);
+      await this.deps.repo.saveText(id, extracted.text);
+      done += 1;
+      logger.info('tender document text read', {
+        tender_id: tenderId,
+        document_id: id,
+        pages: extracted.pages,
+        pages_without_text: extracted.pagesWithoutText,
+        incomplete: extracted.incomplete,
+      });
+    }
+    stopTimer();
+    return done === pending.length
+      ? ok(undefined)
+      : err(JobError.retryable(`${pending.length - done} documents have no text yet: out of time`));
   }
 
   private async save(tx: DbClient, tender: NormalizedTender): Promise<Result<Saved, JobError>> {

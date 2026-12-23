@@ -9,6 +9,7 @@ import { ProcessorRepository } from './processor.repository';
 import { ProcessorService } from './processor.service';
 import { createDocumentFetcher } from './stages/download-documents';
 import type { DocumentFetcherDeps } from './stages/download-documents';
+import { createTextExtractor } from './stages/extract-text';
 
 export type { ProcessorService } from './processor.service';
 
@@ -27,6 +28,7 @@ export function createProcessorModule(db: Db, deps: ProcessorModuleDeps): Proces
     db,
     repo: new ProcessorRepository(db),
     metrics: createProcessorMetrics(deps.registry),
+    extractText: createTextExtractor(deps.store),
     fetchDocument: createDocumentFetcher({
       limiter: deps.siteLimiter,
       store: deps.store,
