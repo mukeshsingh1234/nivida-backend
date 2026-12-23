@@ -117,7 +117,7 @@ Errors
 
 ### GET /me/business_profile and PUT /me/business_profile
 
-The business paragraph and filters used for matching. Saving the profile re-computes the profile vector in a queue job, so new matches start within a minute.
+The business paragraph and filters used for matching. Recommendations use the new profile at once.
 
 ```
 PUT request
@@ -134,6 +134,7 @@ PUT request
 Errors
 401 UNAUTHENTICATED
 422 VALIDATION_ERROR   "Write at least 50 characters about your business."
+404 NOT_FOUND          GET before the profile is saved for the first time
 422 VALIDATION_ERROR   "Minimum value can't be more than maximum value."
 ```
 
@@ -161,6 +162,8 @@ PATCH /me/channels/32   { "enabled": false }        turn alerts on this channel 
 
 GET /me/channels also returns unsubscribed_at and unsubscribed_via (null while the channel is on).
 
+Adding a channel again before it is verified replaces its address and sends a new code. A code is valid for 10 minutes and 5 tries.
+
 Turning a channel off sets unsubscribed\_via = settings. Turning it off again keeps the first unsubscribed\_at and unsubscribed\_via. Turning it on clears both. Only a verified channel can be turned on; an unverified one answers 422 with the field message below. Another user's channel answers 404 NOT\_FOUND.
 
 ```
@@ -168,7 +171,9 @@ Errors
 404 NOT_FOUND              "We couldn't find what you were looking for."
 409 CHANNEL_EXISTS         "This channel is already added."
 400 CHANNEL_CODE_INVALID   "That code didn't match. Check the latest message we sent."
-422 VALIDATION_ERROR       "Enter a valid WhatsApp number."
+422 VALIDATION_ERROR       "WhatsApp alerts are not available yet. Add an email."   (POST with type whatsapp, until the notifier sends WhatsApp)
+422 VALIDATION_ERROR       "Enter a valid email address."
+429 RATE_LIMITED           "Too many codes requested. Try again after an hour."   (5 an hour for an address, 10 for a user)
 422 VALIDATION_ERROR       "Verify this channel before turning alerts on."   (PATCH enabled: true, field enabled)
 ```
 
@@ -176,7 +181,7 @@ Errors
 
 ### GET /recommendations
 
-The user's feed, best match first. Only open and amended tenders are returned, and tenders the user marked not relevant are left out.
+The user's feed, best match first. Only open and amended tenders are returned, and tenders the user marked not relevant are left out. Tenders outside the profile's states, value range and types are left out too; a tender whose state or value is not known stays in. The query can only narrow the profile. Before the profile is saved the list is empty.
 
 ```
 Query
@@ -209,11 +214,11 @@ Errors
       "detail": "Bids without a site visit certificate from the AE are rejected.", "page": 4 } ],
   "other_facts": [ { "label": "Defect liability period", "value": "3 years", "page": 9 } ],
   "low_confidence_fields": ["completion_period_days"],
-  "documents": [ { "name": "NIT.pdf", "url": "https\://...", "protection": "none" } ],
+  "documents": [ { "name": "NIT.pdf", "url": "https\://...", "protection": "readable" } ],
   "sources": [ { "portal": "uktenders.gov.in", "url": "https\://..." } ],
   "amendments": [ { "at": "2026-12-28T09:00:00Z", "change": "closing date moved to 6 Jan" } ] }
 
-notable_points and other_facts can be empty lists. low_confidence_fields lists the fields the AI was less than 70 percent sure of, so the web app can mark them.
+Every field except id, title, status and the lists can be null. protection is one of readable, protected, password_supplied, login_required, failed. A tender that is still being processed answers 404. notable_points and other_facts can be empty lists. low_confidence_fields lists the fields the AI was less than 70 percent sure of, so the web app can mark them.
 
 Errors
 401 UNAUTHENTICATED
@@ -233,7 +238,7 @@ Errors
 
 ### POST /feedback
 
-Relevant or not relevant on a tender. The latest answer wins, so a user can change their mind. It is stored in tender\_feedback and used by the matcher the next time it scores.
+Relevant or not relevant on a tender. The latest answer wins, so a user can change their mind. It is stored in the feedback table and counts from the next request on. Limit: 60 a minute.
 
 ```
 Request
@@ -286,7 +291,7 @@ Unsubscribing twice is fine and returns the same 200.
 
 ### POST /me/feedback/reset
 
-204 No Content   (all of the user's feedback is cleared; matching goes back to profile only)
+204 No Content   (all of the user's answers are cleared, saved tenders stay saved; matching goes back to profile only)
 
 ```
 Errors

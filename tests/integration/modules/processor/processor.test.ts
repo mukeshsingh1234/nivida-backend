@@ -73,6 +73,7 @@ function makeProcessor(llm?: LlmClient) {
     },
   });
   const { service } = createProcessorModule(db, {
+    jwtSecret: 'integration-test-secret-at-least-32-chars',
     queue,
     registry: metrics.registry,
     store,
@@ -109,6 +110,12 @@ const documentUrls = async () =>
   (await db.query<{ url: string }>('SELECT url FROM tender_documents ORDER BY id')).rows.map(
     (row) => row.url,
   );
+const published = async () =>
+  (
+    await db.query<{ topic: string; payload: unknown }>(
+      "SELECT topic, payload FROM queue_jobs WHERE topic <> 'tender.collected' ORDER BY id",
+    )
+  ).rows;
 const lastSeen = async () =>
   (await db.query<{ last_seen_at: Date }>('SELECT last_seen_at FROM tender_sources')).rows[0]
     ?.last_seen_at;
@@ -118,7 +125,7 @@ describe('processor on PostgreSQL', () => {
     const { queue, results } = makeProcessor();
     await queue.start();
     await queue.publish('tender.collected', payload());
-    await waitFor(async () => (await tenderRows()).length === 1);
+    await waitFor(async () => (await tenderRows())[0]?.status === 'open');
     await queue.stop();
 
     expect(await tenderRows()).toEqual([
@@ -127,7 +134,7 @@ describe('processor on PostgreSQL', () => {
         title: 'Road work',
         state: 'UK',
         closing_at: new Date('2026-12-30T09:30:00Z'),
-        status: 'received',
+        status: 'open',
         current_version: 1,
       },
     ]);
@@ -137,6 +144,13 @@ describe('processor on PostgreSQL', () => {
     );
     expect(history.rows).toEqual([
       { from_status: null, to_status: 'received', event: 'collected' },
+      { from_status: 'received', to_status: 'open', event: 'pipeline_finished' },
+    ]);
+    expect(await published()).toEqual([
+      {
+        topic: 'tender.created',
+        payload: { correlation_id: 'run-1', tender_id: 1, version_no: 1 },
+      },
     ]);
     const source = await db.query('SELECT source_id, tender_id, url FROM tender_sources');
     expect(source.rows).toEqual([
@@ -154,14 +168,15 @@ describe('processor on PostgreSQL', () => {
   });
 
   it('a change before the pipeline has finished updates the tender; an older job does not', async () => {
-    const { collect } = makeProcessor();
+    const { collect, siteLimiter } = makeProcessor();
+    siteLimiter.rateLimited(portal.url, 60 * 60_000); // documents cannot be downloaded yet
     await collect(payload());
     const newer = payload({
       closing_at: '06-Jan-2027 03:00 PM',
       document_urls: [`${portal.url}/2.pdf`, `${portal.url}/3.pdf`],
       collected_at: '2026-12-23T10:03:00Z',
     });
-    expect((await collect(newer)).isOk()).toBe(true);
+    await collect(newer);
     expect((await collect(payload())).isOk()).toBe(true);
 
     expect(await tenderRows()).toMatchObject([
@@ -171,20 +186,53 @@ describe('processor on PostgreSQL', () => {
     expect(await lastSeen()).toEqual(new Date('2026-12-23T10:03:00Z'));
   });
 
-  it('a change of an open tender goes to the dead letter queue and changes nothing', async () => {
-    const { collect } = makeProcessor();
+  it('a change of an open tender makes a new version and tells the matcher', async () => {
+    const { collect, results, service } = makeProcessor();
     await collect(payload());
-    await db.query("UPDATE tenders SET status = 'open'");
+    await collect(payload({ collected_at: '2026-12-23T10:03:00Z' }));
+    expect(await tenderRows()).toMatchObject([{ status: 'open', current_version: 1 }]);
 
-    const same = payload({ collected_at: '2026-12-23T10:03:00Z' });
-    expect((await collect(same)).isOk()).toBe(true);
-    expect(await lastSeen()).toEqual(new Date('2026-12-23T10:03:00Z'));
+    const changed = payload({
+      closing_at: '06-Jan-2027 03:00 PM',
+      document_urls: [...payload().document_urls, `${portal.url}/3.pdf`],
+      collected_at: '2026-12-24T10:03:00Z',
+    });
+    expect((await collect(changed)).isOk()).toBe(true);
+    expect((await collect(changed)).isOk()).toBe(true); // the same job again changes nothing
 
-    const changed = payload({ title: 'Road work 2', collected_at: '2026-12-24T10:03:00Z' });
-    const result = await collect(changed);
-    expect(result._unsafeUnwrapErr()).toMatchObject({ kind: 'permanent' });
-    expect(await tenderRows()).toMatchObject([{ title: 'Road work' }]);
-    expect(await lastSeen()).toEqual(new Date('2026-12-23T10:03:00Z'));
+    expect(await tenderRows()).toMatchObject([
+      { closing_at: new Date('2027-01-06T09:30:00Z'), status: 'open', current_version: 2 },
+    ]);
+    expect(await published()).toMatchObject([
+      { topic: 'tender.created', payload: { version_no: 1 } },
+      { topic: 'tender.amended', payload: { version_no: 2 } },
+    ]);
+    expect(await results()).toContain('result="amended"} 1');
+    const detail = (await service.getTender(1))._unsafeUnwrap();
+    expect(detail.documents).toHaveLength(3);
+    expect(detail.amendments).toMatchObject([
+      { changes: [{ text: 'closing date moved to 6 Jan 2027' }, { text: '1 new document' }] },
+    ]);
+  });
+
+  it('closes an expired tender; a later closing date opens it again', async () => {
+    const { collect, service } = makeProcessor();
+    await collect(payload({ closing_at: '01-Jan-2020 03:00 PM' }));
+    expect(await service.closeExpired()).toBe(1);
+    expect(await service.closeExpired()).toBe(0);
+    expect(await tenderRows()).toMatchObject([{ status: 'closed' }]);
+
+    const next = { closing_at: '01-Jan-2099 03:00 PM', collected_at: '2026-12-24T10:03:00Z' };
+    await collect(payload(next));
+    expect(await tenderRows()).toMatchObject([{ status: 'open', current_version: 2 }]);
+  });
+
+  it('finishes tenders that were left waiting', async () => {
+    const { collect, service } = makeProcessor();
+    await collect(payload());
+    await db.query("UPDATE tenders SET status = 'received', updated_at = now() - interval '1 day'");
+    await service.finishWaiting();
+    expect(await tenderRows()).toMatchObject([{ status: 'open' }]);
   });
 
   it.each([
@@ -216,6 +264,8 @@ describe('processor on PostgreSQL', () => {
   it('changeStatus saves an allowed move with its history and refuses others', async () => {
     const { service, collect } = makeProcessor();
     await collect(payload());
+    await db.query("UPDATE tenders SET status = 'received'");
+    await db.query("DELETE FROM tender_status_history WHERE event = 'pipeline_finished'");
     const change = (status: TenderStatus, event: TenderEvent) =>
       withTransaction(db, (tx) => service.changeStatus(tx, { id: 1, status }, event));
 
@@ -392,7 +442,7 @@ describe('processor on PostgreSQL', () => {
           value_inr: '2450000.50',
           emd_inr: '49000.00',
           closing_at: new Date('2026-12-30T09:30:00Z'),
-          status: 'received',
+          status: 'open',
         },
       ]);
     });
@@ -413,16 +463,18 @@ describe('processor on PostgreSQL', () => {
     });
 
     it.each([
-      ['timeout', 'retryable'],
-      ['refused', 'permanent'],
-    ] as const)('%s is a %s failure and saves nothing', async (reason, kind) => {
+      ['timeout', 1, 'received'], // tried again by the queue
+      ['timeout', 5, 'open'], // last attempt: published with the listing only
+      ['refused', 1, 'open'],
+    ] as const)('%s in attempt %d leaves the tender %s', async (reason, attempt, status) => {
       const usage = { inputTokens: 5, outputTokens: 1, costInr: 0.1 };
       const failure = new LlmError(reason, 'no answer', { usage });
       const { collect, registry } = makeProcessor({
         completeJson: () => Promise.resolve(err(failure)),
       });
-      const result = await collect(payload({ document_urls: [] }));
-      expect(result._unsafeUnwrapErr()).toMatchObject({ kind });
+      const result = await collect(payload({ document_urls: [] }), attempt);
+      expect(result.isErr()).toBe(status === 'received');
+      expect(await listing()).toMatchObject([{ status }]);
       expect(await aiRows()).toEqual([]);
       // Tokens of a failed call are paid for too.
       const text = await registry.metrics();

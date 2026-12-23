@@ -54,6 +54,19 @@ export const channelIdParamsSchema = z.object({
     .positive('Channel id must be a positive whole number.'),
 });
 
+/** POST /me/channels. WhatsApp comes with the notifier. */
+export const addChannelSchema = z.object({
+  type: z.literal('email', { error: 'WhatsApp alerts are not available yet. Add an email.' }),
+  address: email,
+});
+
+export const verifyChannelSchema = z.object({
+  code: z.string({ error: CODE_MESSAGE }).regex(/^\d{6}$/, CODE_MESSAGE),
+});
+
+export type AddChannelInput = z.infer<typeof addChannelSchema>;
+export type VerifyChannelInput = z.infer<typeof verifyChannelSchema>;
+
 /** PATCH /me/channels/{id}: turn alerts on this channel off or on. */
 export const updateChannelSchema = z.object({
   enabled: z.boolean({ error: 'enabled must be true or false.' }),

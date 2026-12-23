@@ -2,6 +2,15 @@
 
 Part of the [High Level Design](../architecture.md). Code: `src/modules/matcher/`. The matcher consumes tender.created, tender.amended and feedback.received, and publishes match.found for the [notifier](notifier.md). It also serves the recommendations and feedback endpoints.
 
+## What is built
+
+* **Business profile, recommendations, saved tenders and feedback** (`matcher.router.ts`, `matcher.service.ts`, `matcher.repository.ts`). The matcher reads tenders through the processor's service, never from its tables.
+* **Scores are computed for every request**, from at most the 5,000 newest open tenders that pass the hard filters. A new profile or answer counts at once.
+* **Similarity without embeddings** (`score.ts`, `work-topics.ts`). No embedding model is chosen yet. Until then similarity compares kinds of work (road, building, water supply and others, named by English and Hindi words) and shared words. A tender that shares neither with the profile is left out. The weights are those of Phase 2 below.
+* **Learning** uses the kinds of work of the tenders the user marked or saved, from the first answer on. An answer with a reason other than wrong\_work does not count against the kind of work.
+
+Not built yet: embeddings, the matches table, match.found and alerts, the feedback and unsubscribe links, implicit signals (opened, ignored), the personal threshold, and reasons written by the AI. The rest of this document describes the full design.
+
 ## Onboarding
 
 At sign-up the user writes a paragraph about the business in their own words, for example: "We are a Class A civil contractor in Dehradun doing road and building work up to 5 crore." The user can also set hard filters (states, maximum value, work types) and choose alert channels. The paragraph is the main input for matching, so a user does not have to know category names.

@@ -3,17 +3,26 @@ import type { Db, DbClient } from '../../database/db';
 import type { LlmClient } from '../../shared/ai/llm.client';
 import { MAX_ATTEMPTS } from '../../shared/queue/backoff';
 import { JobError } from '../../shared/queue/queue';
-import type { Job } from '../../shared/queue/queue';
+import type { Job, Queue } from '../../shared/queue/queue';
+import { NotFoundError } from '../../shared/utils/errors';
+import type { AppError } from '../../shared/utils/errors';
 import { logger } from '../../shared/utils/logger';
 import { err, ok } from '../../shared/utils/result';
 import type { Result } from '../../shared/utils/result';
 import type { ProcessorMetrics } from './processor.metrics';
 import type { ProcessorRepository } from './processor.repository';
 import { collectedTenderSchema } from './processor.schemas';
-import type { NormalizedTender, StoredTender } from './processor.types';
+import type {
+  MatchFilter,
+  MatchTender,
+  NormalizedTender,
+  StoredTender,
+  TenderDetail,
+} from './processor.types';
 import { aiExtract } from './stages/ai-extract';
 import type { DocumentFetcher } from './stages/download-documents';
 import type { TextExtractor } from './stages/extract-text';
+import { describeChanges } from './stages/describe-changes';
 import { normalize } from './stages/normalize';
 import { InvalidTransition, nextStatus } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
@@ -22,9 +31,10 @@ export type ProcessorServiceDeps = {
   db: Db;
   repo: ProcessorRepository;
   metrics: ProcessorMetrics;
+  queue: Pick<Queue, 'publish'>;
   fetchDocument: DocumentFetcher;
   extractText: TextExtractor;
-  /** Without it the AI stage is skipped and tenders wait as received. */
+  /** Without it the AI stage is skipped and a tender is published with its listing only. */
   llm?: LlmClient;
   now?: () => number;
 };
@@ -35,9 +45,16 @@ const FOREIGN_KEY_VIOLATION = '23503';
  * the 10 minutes after which the queue takes a running job for crashed.
  */
 export const DOCUMENTS_BUDGET_MS = 4 * 60_000;
+/** Longer than all retries of a job take. */
+const WAITING_AFTER_MS = 6 * 60 * 60_000;
 
-/** new: first seen; updated: changed before the pipeline finished; unchanged; stale: an old job. */
-type Outcome = 'new' | 'updated' | 'unchanged' | 'stale';
+/** The pipeline still has work to do on these. */
+const IN_PIPELINE: readonly TenderStatus[] = ['received', 'amended'];
+/** Users never see these (processor.md, States). */
+const HIDDEN: readonly TenderStatus[] = ['received', 'failed'];
+
+/** updated: changed before users saw it; amended: changed after that; stale: an old job. */
+type Outcome = 'new' | 'updated' | 'amended' | 'unchanged' | 'stale';
 type Saved = { outcome: Outcome; id: number; status: TenderStatus };
 
 /** Whether what the source shows now differs from what is stored. */
@@ -59,7 +76,7 @@ export class ProcessorService {
   }
 
   /**
-   * Handles tender.collected: stages 1 to 6 of the pipeline (processor.md). Safe to run twice:
+   * Handles tender.collected: the whole pipeline (processor.md). Safe to run twice:
    * the second run finds the tender unchanged and does only the work that is still missing.
    */
   async handleCollected(job: Pick<Job, 'payload' | 'attempt'>): Promise<Result<void, JobError>> {
@@ -93,14 +110,90 @@ export class ProcessorService {
     if (saved.isErr()) return err(saved.error);
 
     const { id, outcome, status } = saved.value;
-    if (outcome === 'new') this.deps.metrics.tenders.inc({ result: 'new' });
+    if (outcome === 'new' || outcome === 'amended') {
+      this.deps.metrics.tenders.inc({ result: outcome });
+    }
     logger.info('collected tender handled', { ...log, tender_id: id, outcome });
-    if (outcome === 'stale' || status !== 'received') return ok(undefined);
+    if (outcome === 'stale' || !IN_PIPELINE.includes(status)) return ok(undefined);
+    return this.runPipeline(id, job.attempt, parsed.data.correlation_id);
+  }
+
+  /** Stages 4 to 8. */
+  private async runPipeline(
+    id: number,
+    attempt: number,
+    correlationId: string,
+  ): Promise<Result<void, JobError>> {
     const startedAt = this.now();
-    const downloaded = await this.downloadDocuments(id, job.attempt, startedAt);
+    const downloaded = await this.downloadDocuments(id, attempt, startedAt);
     if (downloaded.isErr()) return downloaded;
-    const read = await this.extractTexts(id, startedAt);
-    return read.isErr() ? read : this.readWithAi(id, startedAt);
+    const texts = await this.extractTexts(id, startedAt);
+    if (texts.isErr()) return texts;
+    const ai = await this.readWithAi(id, startedAt);
+    if (ai.isErr()) {
+      if (ai.error.kind === 'retryable' && attempt < MAX_ATTEMPTS) return ai;
+      // A tender without AI fields is worth more to a user than no tender.
+      logger.error('tender is published without AI fields', { tender_id: id, error: ai.error });
+    }
+    return this.publish(id, correlationId);
+  }
+
+  /** Stage 8: users can see the tender from now on, and the matcher is told. */
+  private publish(id: number, correlationId: string): Promise<Result<void, JobError>> {
+    return withTransaction<void, JobError>(this.deps.db, async (tx) => {
+      const tender = await this.deps.repo.lockTender(tx, id);
+      if (!tender || !IN_PIPELINE.includes(tender.status)) return ok(undefined);
+      const isNew = tender.status === 'received';
+      const event = isNew ? 'pipeline_finished' : 'change_applied';
+      const moved = await this.changeStatus(tx, tender, event);
+      if (moved.isErr()) return err(JobError.retryable(moved.error.message));
+      await this.deps.queue.publish(
+        isNew ? 'tender.created' : 'tender.amended',
+        { correlation_id: correlationId, tender_id: id, version_no: tender.version },
+        tx,
+      );
+      logger.info('tender published', { tender_id: id, version_no: tender.version });
+      return ok(undefined);
+    });
+  }
+
+  /**
+   * Finishes tenders whose job ended before the pipeline could publish them. Runs once at start-up;
+   * a tender with a job that is still waiting is only done earlier.
+   */
+  async finishWaiting(): Promise<void> {
+    for (const id of await this.deps.repo.findWaiting(this.now() - WAITING_AFTER_MS)) {
+      const result = await this.runPipeline(id, 1, `finish-${id}`);
+      if (result.isErr()) {
+        logger.warn('waiting tender not finished', { tender_id: id, error: result.error });
+      }
+    }
+  }
+
+  /** The hourly job: closes open tenders whose closing date has passed. */
+  async closeExpired(): Promise<number> {
+    let closed = 0;
+    for (const id of await this.deps.repo.findExpired(new Date(this.now()))) {
+      const result = await withTransaction(this.deps.db, (tx) =>
+        this.changeStatus(tx, { id, status: 'open' }, 'closing_passed'),
+      );
+      if (result.isOk()) closed += 1;
+    }
+    if (closed > 0) logger.info('tenders closed', { tenders: closed });
+    return closed;
+  }
+
+  /** GET /tenders/{id}. */
+  async getTender(id: number): Promise<Result<TenderDetail, AppError>> {
+    const tender = await this.deps.repo.findDetail(id);
+    return tender && !HIDDEN.includes(tender.status)
+      ? ok(tender)
+      : err(new NotFoundError('TENDER_NOT_FOUND'));
+  }
+
+  /** Tenders users can bid on, for the matcher. */
+  findForMatching(filter: MatchFilter): Promise<MatchTender[]> {
+    return this.deps.repo.findForMatching(filter, new Date(this.now()));
   }
 
   /**
@@ -239,16 +332,43 @@ export class ProcessorService {
     if (tender.collectedAt < stored.lastSeenAt) return ok({ outcome: 'stale', id, status });
 
     const changed = hasChanged(stored, tender);
-    if (changed && stored.status !== 'received') {
-      // Users may have seen it, so this is an amendment. Until that flow exists the job goes to the
-      // dead letter queue, where it can be replayed: the change is never lost silently.
-      return err(
-        JobError.permanent(`tender ${stored.id} changed, but amendments are not built yet`),
-      );
+    if (!changed) {
+      await repo.markSeen(tx, tender);
+      return ok({ outcome: 'unchanged', id, status });
     }
-    if (changed) await repo.replaceListing(tx, stored.id, tender);
+    if (status === 'received' || status === 'failed') {
+      await repo.replaceListing(tx, id, tender);
+      await repo.markSeen(tx, tender);
+      return ok({ outcome: 'updated', id, status });
+    }
+    const amended = await this.amend(tx, stored, tender);
+    if (amended.isErr()) return err(amended.error);
     await repo.markSeen(tx, tender);
-    return ok({ outcome: changed ? 'updated' : 'unchanged', id, status });
+    return ok({ outcome: 'amended', id, status: amended.value });
+  }
+
+  /** A change users must hear about: a new version, then the pipeline runs on it again. */
+  private async amend(
+    tx: DbClient,
+    stored: StoredTender,
+    tender: NormalizedTender,
+  ): Promise<Result<TenderStatus, JobError>> {
+    const { repo } = this.deps;
+    const { id } = stored;
+    let status = stored.status;
+    // A second change while the first is being applied goes into the same version.
+    if (status !== 'amended') await repo.addVersion(tx, id);
+    await repo.addChanges(tx, id, describeChanges(stored, tender));
+    await repo.replaceListing(tx, id, tender);
+
+    const reopens =
+      status === 'closed' && tender.closingAt !== null && tender.closingAt.getTime() > this.now();
+    if (status === 'open' || status === 'amended' || reopens) {
+      const moved = await this.changeStatus(tx, stored, reopens ? 'date_extended' : 'changed');
+      if (moved.isErr()) return err(JobError.retryable(moved.error.message));
+      status = moved.value;
+    }
+    return ok(status);
   }
 
   /**

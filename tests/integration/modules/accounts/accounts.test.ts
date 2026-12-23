@@ -36,7 +36,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.query('TRUNCATE users, otp_codes, alert_channels RESTART IDENTITY');
+  await db.query('TRUNCATE users, otp_codes, alert_channels RESTART IDENTITY CASCADE');
 });
 
 /** A fresh app (and fresh rate-limit counters) on the real database. */
@@ -519,6 +519,51 @@ describe('alert channels', () => {
 
     const unknown = await accounts.service.unsubscribeChannel(id + 100, 'link');
     expect(unknown._unsafeUnwrapErr().code).toBe('UNSUBSCRIBE_LINK_INVALID');
+  });
+
+  it('adds an email, sends a code and turns alerts on when it is right', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    const address = 'office@sharmabuilders.in';
+    const post = (path: string, body: object) =>
+      request(app).post(api(path)).set('Cookie', cookie).send(body);
+
+    const added = await post('/me/channels', {
+      type: 'email',
+      address: ' Office@SharmaBuilders.in ',
+    });
+    expect(added.status).toBe(201);
+    expect(added.body).toEqual({ id: 1, type: 'email', verified: false, enabled: false });
+
+    const code = mailer.lastCodeFor(address);
+    const wrong = await post('/me/channels/1/verify', { code: code === '000000' ? '1' : '000000' });
+    expect(wrong.body.error.code).toBe('CHANNEL_CODE_INVALID');
+    const right = await post('/me/channels/1/verify', { code });
+    expect(right.body).toEqual({ id: 1, verified: true, enabled: true });
+
+    const again = await post('/me/channels', { type: 'email', address });
+    expect(again.body.error.code).toBe('CHANNEL_EXISTS');
+    const remove = () => request(app).delete(api('/me/channels/1')).set('Cookie', cookie);
+    expect((await remove()).status).toBe(204);
+    expect((await remove()).status).toBe(404);
+  });
+
+  it('5 wrong codes use up a channel code; WhatsApp and other users are refused', async () => {
+    const app = makeApp();
+    const { cookie } = await signIn(app);
+    const address = 'office@sharmabuilders.in';
+    const post = (path: string, body: object, as = cookie) =>
+      request(app).post(api(path)).set('Cookie', as).send(body);
+    await post('/me/channels', { type: 'email', address });
+    const code = mailer.lastCodeFor(address);
+    const wrong = code === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i += 1) await post('/me/channels/1/verify', { code: wrong });
+    expect((await post('/me/channels/1/verify', { code })).status).toBe(400);
+
+    const whatsapp = await post('/me/channels', { type: 'whatsapp', address: '+919876543210' });
+    expect(whatsapp.status).toBe(422);
+    const other = await signIn(app, 'other@example.com');
+    expect((await post('/me/channels/1/verify', { code }, other.cookie)).status).toBe(404);
   });
 
   it('the database refuses an enabled channel that is not verified', async () => {

@@ -30,7 +30,7 @@ users, alert\_channels and the OTP codes table belong to this module. Other modu
 | listChannels(userId) | The user's channels with unsubscribed\_at and unsubscribed\_via (null while on) |
 | setChannelEnabled(userId, channelId, enabled) | PATCH /me/channels/{id}. Off goes through unsubscribeChannel(id, settings); on clears the unsubscribe state and needs a verified channel. Another user's channel is NOT\_FOUND |
 
-Build status: GET and PATCH /me/channels and unsubscribeChannel are built. POST /me/channels, POST /me/channels/{id}/verify and DELETE /me/channels/{id} are not built yet. /u/{token} is built with the notifier, which also counts nivida\_unsubscribes\_total and asks for a fresh WhatsApp opt-in before a WhatsApp channel is turned on again (see [Unsubscribe](notifier.md#unsubscribe)).
+Build status: the /me/channels endpoints and unsubscribeChannel are built. Only email channels can be added; WhatsApp comes with the notifier. /u/{token} is built with the notifier, which also counts nivida\_unsubscribes\_total and asks for a fresh WhatsApp opt-in before a WhatsApp channel is turned on again (see [Unsubscribe](notifier.md#unsubscribe)).
 
 ## Related
 

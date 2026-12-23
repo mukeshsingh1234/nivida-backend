@@ -12,6 +12,7 @@ import {
   createCollectorModule,
   createWebsitePlugin,
 } from './modules/collector';
+import { createMatcherModule } from './modules/matcher';
 import { createProcessorModule } from './modules/processor';
 import { ClaudeClient } from './shared/ai/claude.client';
 import { createOcrClient } from './shared/ai/ocr.client';
@@ -69,8 +70,9 @@ async function main(): Promise<void> {
   const siteLimiter = new SiteLimiter();
   if (!env.OCR_URL) logger.warn('OCR is off: OCR_URL is not set, scanned pages stay empty');
   if (!env.ANTHROPIC_API_KEY) logger.warn('AI is off: ANTHROPIC_API_KEY is not set');
-  createProcessorModule(db, {
+  const processor = createProcessorModule(db, {
     queue,
+    jwtSecret: env.JWT_SECRET,
     registry: metrics.registry,
     store,
     siteLimiter,
@@ -85,6 +87,11 @@ async function main(): Promise<void> {
           }),
         }
       : {}),
+  });
+  const matcher = createMatcherModule(db, {
+    jwtSecret: env.JWT_SECRET,
+    registry: metrics.registry,
+    tenders: processor.service,
   });
   const collector = createCollectorModule(db, {
     jwtSecret: env.JWT_SECRET,
@@ -102,7 +109,7 @@ async function main(): Promise<void> {
       env,
       metrics,
       checkDb: () => pingDb(db),
-      apiRouters: [accounts.router, collector.router],
+      apiRouters: [accounts.router, collector.router, processor.router, matcher.router],
     }),
   );
   const metricsHttp = createServer(createMetricsApp(metrics));
@@ -116,12 +123,14 @@ async function main(): Promise<void> {
   await queue.start();
   await collector.service.initMetrics();
   collector.scheduler.start();
+  processor.housekeeping.start();
   logger.info('server started', { port: env.PORT, metrics_port: env.METRICS_PORT });
 
   const shutdown = async (signal: string): Promise<void> => {
     logger.info('shutting down', { signal });
     await Promise.all([close(apiHttp), close(metricsHttp)]);
     await collector.scheduler.stop();
+    await processor.housekeeping.stop();
     await queue.stop();
     store.close();
     await db.end();

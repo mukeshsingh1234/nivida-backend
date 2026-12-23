@@ -18,7 +18,7 @@ import type { Result } from '../../shared/utils/result';
 import { signSessionToken } from '../../shared/utils/session-token';
 import type { AccountsMetrics } from './accounts.metrics';
 import type { AccountsRepository } from './accounts.repository';
-import type { UpdateMeInput } from './accounts.schemas';
+import type { AddChannelInput, UpdateMeInput } from './accounts.schemas';
 import type { AlertChannel, UnsubscribeVia, User } from './accounts.types';
 
 /** A code is valid for 10 minutes (api-contracts.md, expires_in = 600). */
@@ -157,6 +157,50 @@ export class AccountsService {
   /** The user's alert channels, with unsubscribed_at / unsubscribed_via (null while on). */
   async listChannels(userId: number): Promise<Result<AlertChannel[], AppError>> {
     return ok(await this.deps.repo.listChannels(userId));
+  }
+
+  /** POST /me/channels: sends a code to the address; alerts start once it is verified. */
+  async addChannel(
+    userId: number,
+    { type, address }: AddChannelInput,
+  ): Promise<Result<AlertChannel, AppError>> {
+    const code = this.generateCode();
+    const codeHash = await bcrypt.hash(code, this.rounds);
+    const expiresAt = new Date(this.now().getTime() + OTP_TTL_SECONDS * 1000);
+    const channel = await this.deps.repo.addChannel(userId, type, address, codeHash, expiresAt);
+    if (!channel) return err(new ConflictError('CHANNEL_EXISTS'));
+    await this.deps.mailer.send({
+      to: address,
+      subject: 'Confirm this email for Nivida alerts',
+      text:
+        `Your code to get Nivida alerts on this email is ${code}.\n\n` +
+        'It expires in 10 minutes. If you did not ask for it, you can ignore this email.',
+    });
+    logger.info('channel added', { channel_id: channel.id, channel: type });
+    return ok(channel);
+  }
+
+  /** POST /me/channels/{id}/verify. After 5 wrong codes a new code is needed. */
+  async verifyChannel(
+    userId: number,
+    channelId: number,
+    code: string,
+  ): Promise<Result<AlertChannel, AppError>> {
+    const { repo } = this.deps;
+    const channel = await repo.findUserChannel(userId, channelId);
+    if (!channel) return err(new NotFoundError());
+    if (channel.verified) return ok(channel);
+    const hash = await repo.takeChannelCode(userId, channelId, OTP_MAX_FAILURES, this.now());
+    const right = hash !== undefined && (await bcrypt.compare(code, hash));
+    const verified = right ? await repo.verifyChannel(channelId, hash) : undefined;
+    if (!verified) return err(new AppError('CHANNEL_CODE_INVALID'));
+    logger.info('channel verified', { channel_id: channelId, channel: channel.type });
+    return ok(verified);
+  }
+
+  async removeChannel(userId: number, channelId: number): Promise<Result<void, AppError>> {
+    const removed = await this.deps.repo.deleteChannel(userId, channelId);
+    return removed ? ok(undefined) : err(new NotFoundError());
   }
 
   /**

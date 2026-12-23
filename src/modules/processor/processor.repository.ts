@@ -1,5 +1,15 @@
 import type { Db, DbClient } from '../../database/db';
-import type { DocumentResult, NormalizedTender, StoredTender, TenderAi } from './processor.types';
+import type {
+  DocumentResult,
+  MatchFilter,
+  MatchTender,
+  NormalizedTender,
+  ProtectionStatus,
+  StoredTender,
+  TenderAi,
+  TenderChange,
+  TenderDetail,
+} from './processor.types';
 import type { AiInput } from './stages/ai-prompt';
 import { COLLECTED_EVENT } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
@@ -16,6 +26,9 @@ type TenderRow = {
   document_urls: string[];
   last_seen_at: Date;
 };
+
+/** NUMERIC comes as text. */
+const toNumber = (value: string | null) => (value === null ? null : Number(value));
 
 /** tenders and its child tables. Only this file has processor SQL. */
 export class ProcessorRepository {
@@ -108,6 +121,174 @@ export class ProcessorRepository {
     );
     await tx.query('DELETE FROM tender_ai WHERE tender_id = $1', [id]);
     await this.setDocuments(tx, id, tender.documentUrls);
+  }
+
+  /** Starts the next version; its documents are set by replaceListing. */
+  async addVersion(tx: DbClient, id: number): Promise<void> {
+    await tx.query(
+      `WITH next AS (
+         UPDATE tenders SET current_version = current_version + 1 WHERE id = $1
+         RETURNING id, current_version
+       )
+       INSERT INTO tender_versions (tender_id, version_no) SELECT id, current_version FROM next`,
+      [id],
+    );
+  }
+
+  async addChanges(tx: DbClient, id: number, changes: TenderChange[]): Promise<void> {
+    await tx.query(
+      `UPDATE tender_versions v
+       SET changes_json = coalesce(v.changes_json, '[]'::jsonb) || $2::jsonb
+       FROM tenders t
+       WHERE t.id = $1 AND v.tender_id = t.id AND v.version_no = t.current_version`,
+      [id, JSON.stringify(changes)],
+    );
+  }
+
+  async lockTender(
+    tx: DbClient,
+    id: number,
+  ): Promise<{ id: number; status: TenderStatus; version: number } | undefined> {
+    const { rows } = await tx.query<{ status: TenderStatus; current_version: number }>(
+      'SELECT status, current_version FROM tenders WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+    return rows[0] && { id, status: rows[0].status, version: rows[0].current_version };
+  }
+
+  /** Tenders still in the pipeline that nothing has touched since `before` (a time in ms). */
+  async findWaiting(before: number): Promise<number[]> {
+    const { rows } = await this.db.query<{ id: string }>(
+      `SELECT id FROM tenders WHERE status IN ('received', 'amended') AND updated_at < $1
+       ORDER BY id LIMIT 5000`,
+      [new Date(before)],
+    );
+    return rows.map((row) => Number(row.id));
+  }
+
+  async findExpired(now: Date): Promise<number[]> {
+    const { rows } = await this.db.query<{ id: string }>(
+      `SELECT id FROM tenders WHERE status = 'open' AND closing_at < $1 ORDER BY id LIMIT 5000`,
+      [now],
+    );
+    return rows.map((row) => Number(row.id));
+  }
+
+  async findDetail(id: number): Promise<TenderDetail | undefined> {
+    const { rows } = await this.db.query<{
+      title: string;
+      organisation: string;
+      state: string | null;
+      value_inr: string | null;
+      emd_inr: string | null;
+      published_at: Date | null;
+      closing_at: Date | null;
+      status: TenderStatus;
+      summary: string | null;
+      fields_json: Record<string, unknown> | null;
+    }>(
+      `SELECT t.title, t.organisation, t.state, t.value_inr, t.emd_inr, t.published_at,
+              t.closing_at, t.status, a.summary, a.fields_json
+       FROM tenders t LEFT JOIN tender_ai a ON a.tender_id = t.id
+       WHERE t.id = $1`,
+      [id],
+    );
+    const row = rows[0];
+    if (!row) return undefined;
+    const [documents, sources, versions] = await Promise.all([
+      this.db.query<{ url: string; protection: ProtectionStatus }>(
+        `SELECT d.url, d.protection_status AS protection
+         FROM tenders t
+         JOIN tender_versions v ON v.tender_id = t.id AND v.version_no = t.current_version
+         JOIN tender_documents d ON d.version_id = v.id
+         WHERE t.id = $1 AND d.protection_status IS NOT NULL
+         ORDER BY d.id`,
+        [id],
+      ),
+      this.db.query<{ portal: string; url: string }>(
+        `SELECT s.name AS portal, coalesce(ts.url, s.base_url) AS url
+         FROM tender_sources ts JOIN sources s ON s.id = ts.source_id
+         WHERE ts.tender_id = $1
+         ORDER BY ts.first_seen_at`,
+        [id],
+      ),
+      this.db.query<{ at: Date; changes: TenderChange[] | null }>(
+        `SELECT created_at AS at, changes_json AS changes FROM tender_versions
+         WHERE tender_id = $1 AND version_no > 1
+         ORDER BY version_no DESC`,
+        [id],
+      ),
+    ]);
+    return {
+      id,
+      title: row.title,
+      organisation: row.organisation,
+      state: row.state,
+      valueInr: toNumber(row.value_inr),
+      emdInr: toNumber(row.emd_inr),
+      publishedAt: row.published_at,
+      closingAt: row.closing_at,
+      status: row.status,
+      summary: row.summary,
+      fields: row.fields_json,
+      documents: documents.rows,
+      sources: sources.rows,
+      amendments: versions.rows.map(({ at, changes }) => ({ at, changes: changes ?? [] })),
+    };
+  }
+
+  /** Open and amended tenders that are not over, newest first. Unknown values pass a filter. */
+  async findForMatching(filter: MatchFilter, now: Date): Promise<MatchTender[]> {
+    const { rows } = await this.db.query<{
+      id: string;
+      title: string;
+      organisation: string;
+      state: string | null;
+      district: string | null;
+      value_inr: string | null;
+      closing_at: Date | null;
+      created_at: Date;
+      status: 'open' | 'amended';
+      about: string;
+    }>(
+      `SELECT t.id, t.title, t.organisation, t.state, t.district, t.value_inr, t.closing_at,
+              t.created_at, t.status,
+              concat_ws(' ', a.summary, a.fields_json #>> '{work,category}',
+                        a.fields_json #>> '{work,work_description}',
+                        a.fields_json #>> '{work,keywords}') AS about
+       FROM tenders t LEFT JOIN tender_ai a ON a.tender_id = t.id
+       WHERE t.status IN ('open', 'amended')
+         AND (t.closing_at IS NULL OR t.closing_at > $1)
+         AND ($2::text[] IS NULL OR t.state IS NULL OR t.state = ANY ($2))
+         AND ($3::text[] IS NULL OR t.type::text = ANY ($3))
+         AND ($4::numeric IS NULL OR t.value_inr IS NULL OR t.value_inr >= $4)
+         AND ($5::numeric IS NULL OR t.value_inr IS NULL OR t.value_inr <= $5)
+         AND ($6::timestamptz IS NULL OR t.closing_at <= $6)
+         AND ($7::bigint[] IS NULL OR t.id = ANY ($7))
+       ORDER BY t.id DESC
+       LIMIT 5000`,
+      [
+        now,
+        filter.states ?? null,
+        filter.types ?? null,
+        filter.minValue ?? null,
+        filter.maxValue ?? null,
+        filter.closingBefore ?? null,
+        filter.ids ?? null,
+      ],
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      title: row.title,
+      organisation: row.organisation,
+      state: row.state,
+      district: row.district,
+      valueInr: toNumber(row.value_inr),
+      closingAt: row.closing_at,
+      createdAt: row.created_at,
+      status: row.status,
+      about: row.about,
+    }));
   }
 
   /** Changes the status only if it is still `from`. Returns false when it is not. */

@@ -15,3 +15,15 @@ export const collectedTenderSchema = z.object({
 });
 
 export type CollectedTender = z.infer<typeof collectedTenderSchema>;
+
+const TENDER_ID_MESSAGE = 'Tender id must be a positive whole number.';
+
+/** Path parameter of /tenders/{id}. */
+export const tenderIdParamsSchema = z.object({
+  id: z.coerce
+    .number({ error: TENDER_ID_MESSAGE })
+    .int(TENDER_ID_MESSAGE)
+    .positive(TENDER_ID_MESSAGE),
+});
+
+export type TenderIdParams = z.infer<typeof tenderIdParamsSchema>;

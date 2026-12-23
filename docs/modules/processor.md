@@ -248,7 +248,14 @@ How the AI is used:
 
 Not built yet in this stage: the cache by document hash across tenders, and LGD codes for locations.
 
-Not built yet: stages 7 and 8 (embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
+How a tender is published (`processor.service.ts`, `housekeeping.ts`):
+
+* **Publishing.** After stage 6 the tender moves from received to open and tender.created is written in the same transaction. Without an AI key, after a refusal and after the 5th failed AI attempt it is published with its listing only.
+* **Changes.** When the title, department, closing date or document list of a published tender changes, a new version is made, the tender is amended while the pipeline runs on it again, and then open; tender.amended is published. `stages/describe-changes.ts` writes the change list (tender\_versions.changes\_json) with fixed rules. A closed tender opens again only when its new closing date is in the future.
+* **Housekeeping.** Every hour open tenders whose closing date has passed are closed. At start-up tenders that have waited for more than 6 hours are finished.
+* **GET /tenders/{id}** is in `processor.router.ts`; `tender-view.schemas.ts` makes the response from tender\_ai.fields\_json.
+
+Not built yet: stage 7 (embedding), change notes written by the AI, document changes under the same URL, cancellation and award notices, moving a tender to failed, and duplicate detection across sources.
 
 ## Related
 
