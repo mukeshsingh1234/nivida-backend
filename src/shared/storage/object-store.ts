@@ -19,11 +19,11 @@ export type S3Config = {
   bucket: string;
   accessKeyId: string;
   secretAccessKey: string;
-  /** AES256: the storage encrypts every object at rest. none: only for local MinIO. */
+  /** AES256: the storage encrypts every object at rest. none: only for local use. */
   encryption: 'AES256' | 'none';
 };
 
-/** S3-compatible storage: MinIO in development, any S3 service in production. */
+/** S3-compatible storage: SeaweedFS in development, any S3 service in production. */
 export class S3ObjectStore implements ObjectStore {
   private readonly client: S3Client;
 
@@ -32,7 +32,7 @@ export class S3ObjectStore implements ObjectStore {
       endpoint: config.endpoint,
       region: config.region,
       credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
-      forcePathStyle: true, // MinIO has no bucket subdomains
+      forcePathStyle: true, // local storage has no bucket subdomains
       requestChecksumCalculation: 'WHEN_REQUIRED', // not every S3-compatible service knows the new ones
       responseChecksumValidation: 'WHEN_REQUIRED',
     });

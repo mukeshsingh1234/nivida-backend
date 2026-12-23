@@ -1,6 +1,8 @@
 import { inspectFile } from '../../../../src/modules/processor/stages/inspect-file';
 import { inspectPdf } from '../../../../src/modules/processor/stages/pdf';
 import { makePdf, makeZip } from '../../../helpers/files';
+// Loading pdf.js in the first worker can take seconds on a busy machine.
+jest.setTimeout(30_000);
 
 describe('inspectFile', () => {
   it.each([

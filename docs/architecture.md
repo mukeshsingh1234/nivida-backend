@@ -652,7 +652,7 @@ Phase 1 delivers tenders only. Other types are added after the tender product is
 | Backend | TypeScript (strict) on Node.js 22, Express 5, zod | One language for backend and frontend; strong typing; mature libraries |
 | Queue | DbQueue on PostgreSQL (queue_jobs) behind a Queue interface; Redis Streams later | No extra infrastructure at the start; same interface when we need more scale |
 | Database | PostgreSQL 16 + pgvector | Relational data and vector search in one database |
-| Document storage | S3-compatible object storage (MinIO in development) | Cheap storage for large PDFs and ZIPs |
+| Document storage | S3-compatible object storage (SeaweedFS in development) | Cheap storage for large PDFs and ZIPs |
 | Collection | cheerio for HTML, Playwright for JavaScript-only portals, proxy pool and CAPTCHA solving where portals block us | Works on plain and protected portals |
 | Text extraction | pdfjs-dist; PaddleOCR (Baidu, open source) for scanned pages and CAPTCHA images | Text PDFs and scanned PDFs. PaddleOCR reads scanned Hindi and English pages much better than Tesseract. Open decision: run its ONNX models inside Node with onnxruntime-node, or run it as a small Python OCR service next to the app |
 | AI | LLM API (for example Claude or GPT) + embedding model | Field extraction, summaries, change notes, embeddings |

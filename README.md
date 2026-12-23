@@ -19,7 +19,7 @@ Needs Node.js 22 (`nvm use`) and Docker.
 
 ```
 cp .env.example .env
-docker compose up -d          # postgres (pgvector) :5432, minio :9000/:9001, mailpit :1025/:8025
+docker compose up -d          # postgres (pgvector) :5432, storage (SeaweedFS, S3 API) :8333, mailpit :1025/:8025
 npm install
 npm run migrate
 npm run dev                   # API on http://localhost:4000, metrics on http://localhost:9100/metrics

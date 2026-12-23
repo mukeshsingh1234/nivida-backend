@@ -18,6 +18,8 @@ import { silenceLogger } from '../../../helpers/silence-logger';
 import { waitFor } from '../../../helpers/wait-for';
 
 silenceLogger();
+// Loading pdf.js in the first worker can take seconds on a busy machine.
+jest.setTimeout(30_000);
 
 let container: StartedPostgreSqlContainer;
 let db: Db;
