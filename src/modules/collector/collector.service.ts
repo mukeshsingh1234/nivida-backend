@@ -21,6 +21,7 @@ import type {
   RunCursor,
   RunStatus,
   Source,
+  SourceAfterRun,
 } from './collector.types';
 import type { CollectorPlugin, FetchResult } from './plugins/plugin';
 import type { PluginRegistry } from './plugins/registry';
@@ -46,6 +47,9 @@ export type CollectorServiceDeps = {
 export const RETRY_DELAY_MS = 2 * 60_000;
 export const DEAD_RUN_MS = 30 * 60_000;
 export const MAX_CONSECUTIVE_FAILURES = 5;
+/** The first pause of the circuit breaker; it doubles after every failed test run. */
+export const BREAKER_PAUSE_MS = 60 * 60_000;
+export const BREAKER_MAX_PAUSE_MS = 24 * 60 * 60_000;
 /** Old runs and row hashes are deleted once a day (collector.md, Purging Old Rows). */
 export const PURGE_INTERVAL_MS = 24 * 60 * 60_000;
 export const RUN_RETENTION_MS = 30 * 24 * 60 * 60_000;
@@ -138,7 +142,8 @@ export class CollectorService {
 
   /**
    * Pauses or resumes a source. Paused: next_run_at = null, so the scheduler skips it.
-   * Resumed: the next scheduled time from now. Setting the same status again changes nothing.
+   * Resumed: the next scheduled time from now. Setting the same status again changes nothing,
+   * except that pausing a source the breaker paused also ends its test runs.
    */
   async setSourceStatus(
     id: number,
@@ -147,7 +152,7 @@ export class CollectorService {
     const source = await this.deps.repo.findSource(id);
     if (!source) return err(new NotFoundError());
     const active = status === 'active';
-    if (source.active === active) return ok(source);
+    if (active && source.active) return ok(source);
 
     const next = active ? nextRunAt(source.schedule, this.now()) : null;
     const updated = await this.deps.repo.setActive(id, active, next);
@@ -245,8 +250,8 @@ export class CollectorService {
   }
 
   /**
-   * Runs one claimed source: fetch, one retry after 2 minutes for a temporary error, then in one
-   * transaction record the run, release the source (or pause it after 5 failures in a row) and
+   * Runs one claimed source: fetch, one retry after 2 minutes for a temporary error (not for the
+   * breaker's test run, which is a single try), then in one transaction record the run, release the source (or pause it after 5 failures in a row) and
    * publish one tender.collected per tender.
    */
   private async runSource(source: DueSource): Promise<void> {
@@ -264,7 +269,7 @@ export class CollectorService {
 
     let result = await this.fetchOnce(plugin, source);
     let retried = false;
-    if (result.status === 'error') {
+    if (result.status === 'error' && !source.isBreakerTest) {
       if (await this.sleep(RETRY_DELAY_MS, this.stopController.signal)) {
         retried = true;
         result = await this.fetchOnce(plugin, source);
@@ -282,61 +287,65 @@ export class CollectorService {
     const collectedAt = toIsoUtc(finishedAt);
 
     let newCount = 0;
-    const finished = await withTransaction<
-      { active: boolean; consecutiveFailures: number } | undefined,
-      never
-    >(this.deps.db, async (tx) => {
-      // Change detection: only rows that are new or changed since the last run are published.
-      const hashes = tenders.map((tender) => ({
-        externalId: tender.externalId,
-        hash: rowHash(tender),
-      }));
-      const stored = await this.deps.repo.findRowHashes(
-        tx,
-        source.id,
-        hashes.map((h) => h.externalId),
-      );
-      const changed = tenders.filter(
-        (_t, i) => stored.get(hashes[i]!.externalId) !== hashes[i]!.hash,
-      );
-      newCount = changed.length;
-      const after = await this.deps.repo.finishRun(
-        tx,
-        {
-          sourceId: source.id,
-          startedAt,
-          finishedAt,
-          status,
-          detail: result.status,
-          retried,
-          found: tenders.length,
-          new: changed.length,
-          httpStatus: result.httpStatus ?? null,
-          error: result.error ? result.error.slice(0, MAX_ERROR_LENGTH) : null,
-        },
-        nextRun,
-        MAX_CONSECUTIVE_FAILURES,
-      );
-      for (const tender of changed) {
-        await this.deps.queue.publish(
-          'tender.collected',
-          {
-            correlation_id: correlationId,
-            source_id: source.id,
-            external_id: tender.externalId,
-            title: tender.title,
-            organisation: tender.organisation,
-            closing_at: tender.closingAt,
-            detail_url: tender.detailUrl,
-            document_urls: tender.documentUrls,
-            collected_at: collectedAt,
-          },
+    const finished = await withTransaction<SourceAfterRun | undefined, never>(
+      this.deps.db,
+      async (tx) => {
+        // Change detection: only rows that are new or changed since the last run are published.
+        const hashes = tenders.map((tender) => ({
+          externalId: tender.externalId,
+          hash: rowHash(tender),
+        }));
+        const stored = await this.deps.repo.findRowHashes(
           tx,
+          source.id,
+          hashes.map((h) => h.externalId),
         );
-      }
-      await this.deps.repo.saveRowHashes(tx, source.id, hashes, finishedAt);
-      return ok(after);
-    });
+        const changed = tenders.filter(
+          (_t, i) => stored.get(hashes[i]!.externalId) !== hashes[i]!.hash,
+        );
+        newCount = changed.length;
+        const after = await this.deps.repo.finishRun(
+          tx,
+          {
+            sourceId: source.id,
+            startedAt,
+            finishedAt,
+            status,
+            detail: result.status,
+            retried,
+            found: tenders.length,
+            new: changed.length,
+            httpStatus: result.httpStatus ?? null,
+            error: result.error ? result.error.slice(0, MAX_ERROR_LENGTH) : null,
+          },
+          nextRun,
+          {
+            maxFailures: MAX_CONSECUTIVE_FAILURES,
+            pauseMs: BREAKER_PAUSE_MS,
+            maxPauseMs: BREAKER_MAX_PAUSE_MS,
+          },
+        );
+        for (const tender of changed) {
+          await this.deps.queue.publish(
+            'tender.collected',
+            {
+              correlation_id: correlationId,
+              source_id: source.id,
+              external_id: tender.externalId,
+              title: tender.title,
+              organisation: tender.organisation,
+              closing_at: tender.closingAt,
+              detail_url: tender.detailUrl,
+              document_urls: tender.documentUrls,
+              collected_at: collectedAt,
+            },
+            tx,
+          );
+        }
+        await this.deps.repo.saveRowHashes(tx, source.id, hashes, finishedAt);
+        return ok(after);
+      },
+    );
 
     const labels = { source: source.name };
     const m = this.deps.metrics;
@@ -357,12 +366,17 @@ export class CollectorService {
     });
     if (after && !after.active && status !== 'ok') {
       m.sourcePaused.set(labels, 1);
-      if (after.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+      if (after.breakerRetryAt) {
         logger.warn('source paused by the circuit breaker', {
           source: source.name,
           consecutive_failures: after.consecutiveFailures,
+          next_test_at: after.breakerRetryAt,
         });
       }
+    }
+    if (after?.active && source.isBreakerTest) {
+      m.sourcePaused.set(labels, 0);
+      logger.info('source resumed by the circuit breaker', { source: source.name });
     }
   }
 

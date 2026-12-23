@@ -4,6 +4,7 @@ import type { Db, DbClient } from '../../../../src/database/db';
 import { createCollectorMetrics } from '../../../../src/modules/collector/collector.metrics';
 import type { CollectorRepository } from '../../../../src/modules/collector/collector.repository';
 import {
+  BREAKER_PAUSE_MS,
   CollectorService,
   decodeRunCursor,
   encodeRunCursor,
@@ -14,6 +15,7 @@ import {
 } from '../../../../src/modules/collector/collector.service';
 import type { Sleep } from '../../../../src/modules/collector/collector.service';
 import type {
+  BreakerRules,
   CollectionRun,
   DueSource,
   NewRun,
@@ -63,6 +65,7 @@ class FakeRepo {
     const source = this.sources.find((s) => s.id === id);
     if (!source) return Promise.resolve(undefined);
     Object.assign(source, { active, nextRunAt });
+    this.breakerRetryAt.delete(id);
     return Promise.resolve({ ...source });
   }
   finished: NewRun[] = [];
@@ -113,25 +116,45 @@ class FakeRepo {
   }
   claimDueSources(now: Date): Promise<DueSource[]> {
     const due = this.sources.filter(
-      (s) => s.active && s.nextRunAt && s.nextRunAt <= now && !this.running.has(s.id),
+      (s) =>
+        !this.running.has(s.id) &&
+        (s.active
+          ? s.nextRunAt && s.nextRunAt <= now
+          : (this.breakerRetryAt.get(s.id) ?? Infinity) <= now),
     );
     for (const s of due) this.running.add(s.id);
-    return Promise.resolve(due.map((s) => ({ ...s, lastSuccessAt: null })));
+    return Promise.resolve(
+      due.map((s) => ({ ...s, lastSuccessAt: null, isBreakerTest: !s.active })),
+    );
   }
   releaseSource(id: number, nextRunAt: Date) {
     this.running.delete(id);
     this.released.push({ id, nextRunAt });
     return Promise.resolve();
   }
-  finishRun(_tx: DbClient, run: NewRun, nextRunAt: Date, maxFailures: number) {
+  breakerRetryAt = new Map<number, Date>();
+  finishRun(_tx: DbClient, run: NewRun, nextRunAt: Date, breaker: BreakerRules) {
     this.finished.push(run);
     this.running.delete(run.sourceId);
     const source = this.sources.find((s) => s.id === run.sourceId)!;
     const failures = run.status === 'ok' ? 0 : (this.failures.get(source.id) ?? 0) + 1;
     this.failures.set(source.id, failures);
-    source.active = source.active && failures < maxFailures;
+    const inUse = source.active || this.breakerRetryAt.has(source.id);
+    source.active = run.status === 'ok' ? inUse : source.active && failures < breaker.maxFailures;
+    this.breakerRetryAt.delete(source.id);
+    if (inUse && !source.active) {
+      const pause = breaker.pauseMs * 2 ** (failures - breaker.maxFailures);
+      this.breakerRetryAt.set(
+        source.id,
+        new Date(run.finishedAt.getTime() + Math.min(pause, breaker.maxPauseMs)),
+      );
+    }
     source.nextRunAt = source.active ? nextRunAt : null;
-    return Promise.resolve({ active: source.active, consecutiveFailures: failures });
+    return Promise.resolve({
+      active: source.active,
+      consecutiveFailures: failures,
+      breakerRetryAt: this.breakerRetryAt.get(source.id) ?? null,
+    });
   }
   listRuns(sourceId: number, limit: number, after?: RunCursor) {
     const runs = [...(this.runs.get(sourceId) ?? [])]
@@ -461,6 +484,64 @@ describe('CollectorService.tick and runs', () => {
     }
     expect(repo.sources[0]).toMatchObject({ active: false, nextRunAt: null });
     expect(await metric('nivida_collector_source_paused')).toContain('source="uktenders"} 1');
+  });
+
+  describe('circuit breaker test run', () => {
+    /** A source the breaker paused at NOW, and a clock to move on. */
+    async function pausedByBreaker(results: FetchResult[]) {
+      const clock = { now: NOW };
+      const failed: FetchResult = { status: 'blocked', tenders: [] };
+      const plugin = new ScriptedPlugin([
+        ...Array.from({ length: MAX_CONSECUTIVE_FAILURES }, () => failed),
+        ...results,
+      ]);
+      const all = setup([plugin], () => clock.now);
+      await dueSource(all.service, all.repo);
+      for (let run = 1; run <= MAX_CONSECUTIVE_FAILURES; run += 1) {
+        all.repo.sources[0]!.nextRunAt = clock.now;
+        await all.service.tick();
+        await all.service.idle();
+      }
+      const tickAfter = async (ms: number) => {
+        clock.now = new Date(clock.now.getTime() + ms);
+        await all.service.tick();
+        await all.service.idle();
+      };
+      return { ...all, plugin, tickAfter };
+    }
+
+    it('after the pause a good test run turns the source on again', async () => {
+      const { repo, plugin, metric, tickAfter } = await pausedByBreaker([
+        { status: 'ok', tenders: [tender(1)] },
+      ]);
+      await tickAfter(BREAKER_PAUSE_MS - 1);
+      expect(plugin.calls).toBe(5);
+      await tickAfter(1);
+      expect(plugin.calls).toBe(6);
+      expect(repo.sources[0]).toMatchObject({
+        active: true,
+        nextRunAt: new Date('2026-12-22T11:10:00Z'),
+      });
+      expect(await metric('nivida_collector_source_paused')).toContain('source="uktenders"} 0');
+    });
+
+    it('a failed test run is one try only and leaves the source paused', async () => {
+      const { repo, plugin, sleeps, metric, tickAfter } = await pausedByBreaker([
+        { status: 'error', tenders: [] },
+      ]);
+      await tickAfter(BREAKER_PAUSE_MS);
+      expect(plugin.calls).toBe(6);
+      expect(sleeps).toEqual([]);
+      expect(repo.sources[0]?.active).toBe(false);
+      expect(await metric('nivida_collector_source_paused')).toContain('source="uktenders"} 1');
+    });
+
+    it('an admin pause ends the test runs', async () => {
+      const { service, plugin, tickAfter } = await pausedByBreaker([{ status: 'ok', tenders: [] }]);
+      await service.setSourceStatus(1, 'paused');
+      await tickAfter(BREAKER_PAUSE_MS);
+      expect(plugin.calls).toBe(5);
+    });
   });
 
   it('skips a due source whose previous run is still going and moves next_run_at', async () => {

@@ -87,7 +87,9 @@ flowchart TD
     RE -->|ok| OK
     RE -->|fails again| F["collection_runs: failed<br/>consecutive_failures + 1"]
     F --> P{"5 failures in a row?"}
-    P -->|yes| PA["Pause source, alert admin"]
+    P -->|yes| PA["Pause source, alert admin"] --> TE["Test run after 1 h,<br/>pause doubles up to 24 h"]
+    TE -->|ok| OK
+    TE -->|fails| PA
     P -->|no| N["Wait for next schedule"]
     OK --> E["Clear running_since,<br/>set next_run_at"]
     N --> E
@@ -126,7 +128,7 @@ Many government portals protect themselves from automated traffic with rate limi
 
 **Step 4 - CAPTCHA solving.** The page's CAPTCHA image is cleaned (greyscale, threshold, noise removal) and read with PaddleOCR. If the portal rejects the answer, the collector tries once more with a fresh CAPTCHA and then sends it to the CAPTCHA-solving service. Every solve is recorded with its method and cost.
 
-**Step 5 - Circuit breaker.** If a source still fails with blocked or captcha after the bypass methods (5 runs in a row, counted by consecutive\_failures), the breaker opens and the source is paused. After the pause one test request is made; if it succeeds the source returns to normal, otherwise the pause doubles. This stops us from wasting proxies and solver credit on a portal that is down for everyone.
+**Step 5 - Circuit breaker.** If a source still fails with blocked or captcha after the bypass methods (5 runs in a row, counted by consecutive\_failures), the breaker opens and the source is paused. After the pause one test run is made; if it succeeds the source returns to normal, otherwise the pause doubles (see Circuit Breaker below). This stops us from wasting proxies and solver credit on a portal that is down for everyone.
 
 **Step 6 - Fallback sources.** Because collectors are plugins, a portal can also be covered another way: an official API or RSS feed, the portal's own email subscription, or an aggregator such as CPPP that republishes the same tenders. The fallback is used while the main source is paused.
 
@@ -155,6 +157,13 @@ flowchart TD
 ```
 
 *Bot detection handling in the collector*
+
+## Circuit Breaker
+
+* After 5 failed runs in a row, whatever the failure, the source is paused: active is false, next\_run\_at is null, and breaker\_retry\_at (migration 007-collector-breaker-retry.sql) is set to 1 hour later.
+* At breaker\_retry\_at the scheduler starts one test run. It is a normal run without the 2-minute retry, so a portal that still fails gets one try; it ends at the first request that is not ok.
+* A good test run turns the source on again, with its tenders published and consecutive\_failures back to 0. A failed one doubles the pause: 1, 2, 4, 8, 16, then 24 hours at most.
+* breaker\_retry\_at is null for a source an admin paused, so it is never tested. Pausing a source that the breaker already paused ends its test runs; turning it on lets it run again at its next scheduled time.
 
 ## Change Detection
 
@@ -242,6 +251,7 @@ Built so far:
 * The plugin interface and registry (below), and the collector metrics runs, run duration, tenders found, last success, runs skipped and source paused.
 * Change detection (see Change Detection above).
 * The per-site rate limit (see Per-site Rate Limit above).
+* The circuit breaker with its test runs (see Circuit Breaker above).
 * The daily purge of old runs and row hashes (see Purging Old Rows above).
 * The website plugin and the response classifier (Website Plugin Settings above), registered in server.ts. Tested on synthetic pages in tests/fixtures/collector/synthetic; tests on real saved portal pages (the Phase 2 exit criteria) are still to come. On 22 December 2026 the NIC (GePNIC) portals and CPPP did not return their tender lists to plain HTTP clients or to a headless browser from the development machine: the list URL answered "session expired" and the menu links had no targets. On 23 December 2026 the redesigned uktenders.gov.in showed its Active Tenders list in a normal browser only after a CAPTCHA. Those portals may need the BrowserCollector or a reviewed bypass.
 * The api\_json plugin (api\_json Plugin Settings above), registered in server.ts and tested on a real saved GeM answer; live runs against GeM are not reliable yet (see there). GeM is the first of the 5 portals of the Phase 2 exit criteria.
@@ -254,7 +264,7 @@ Rules the code adds to the design:
 * tender.collected.closing\_at is the text the portal shows; the processor parses it.
 * When the circuit breaker pauses a source, it is logged as a warning and nivida\_collector\_source\_paused becomes 1. The SourcePaused alert rule watches that gauge ([metrics and alerts](../metrics-and-alerts.md), [runbook](../runbooks/SourcePaused.md)).
 
-Not built yet: the browser plugin, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), the bypass and CAPTCHA metrics, and the circuit breaker's timed test request after a pause.
+Not built yet: the browser plugin, bot-detection bypasses (proxy pool, CAPTCHA solving, switching to the browser plugin), and the bypass and CAPTCHA metrics.
 
 ## Plugin Interface (code)
 
