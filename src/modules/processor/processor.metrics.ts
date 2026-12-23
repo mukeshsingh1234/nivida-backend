@@ -7,6 +7,8 @@ import { JOB_BUCKETS } from '../../shared/metrics/metrics';
 export type ProcessorMetrics = {
   tenders: Counter<'result'>;
   stageDuration: Histogram<'stage'>;
+  aiTokens: Counter<'kind'>;
+  aiFailures: Counter<'reason'>;
 };
 
 export function createProcessorMetrics(registry: Registry): ProcessorMetrics {
@@ -15,6 +17,18 @@ export function createProcessorMetrics(registry: Registry): ProcessorMetrics {
       name: 'nivida_processor_tenders_total',
       help: 'Tenders processed; result is new, amended, duplicate or rejected',
       labelNames: ['result'],
+      registers: [registry],
+    }),
+    aiTokens: new Counter({
+      name: 'nivida_ai_tokens_total',
+      help: 'AI tokens used; kind is input or output',
+      labelNames: ['kind'],
+      registers: [registry],
+    }),
+    aiFailures: new Counter({
+      name: 'nivida_ai_extraction_failures_total',
+      help: 'AI extractions that failed; reason is bad_json, timeout, refused or unavailable',
+      labelNames: ['reason'],
       registers: [registry],
     }),
     stageDuration: new Histogram({

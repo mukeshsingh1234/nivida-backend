@@ -7,9 +7,12 @@ import type { Db } from '../../../../src/database/db';
 import { runMigrations } from '../../../../src/database/migrator';
 import { createProcessorModule } from '../../../../src/modules/processor';
 import type { TenderEvent, TenderStatus } from '../../../../src/modules/processor/tender-status';
+import { LlmError } from '../../../../src/shared/ai/llm.client';
+import type { LlmClient, LlmRequest } from '../../../../src/shared/ai/llm.client';
 import { createMetrics } from '../../../../src/shared/metrics/metrics';
 import { SiteLimiter } from '../../../../src/shared/http/site-limiter';
 import { DbQueue } from '../../../../src/shared/queue/db-queue';
+import { err, ok } from '../../../../src/shared/utils/result';
 import { makePdf, makeTextPdf } from '../../../helpers/files';
 import { startHttpServer } from '../../../helpers/http-server';
 import { MemoryStore } from '../../../helpers/memory-store';
@@ -57,7 +60,7 @@ beforeEach(async () => {
   );
 });
 
-function makeProcessor() {
+function makeProcessor(llm?: LlmClient) {
   const metrics = createMetrics({ version: 't', commit: 't' });
   const queue = new DbQueue(db, metrics, { pollIntervalMs: 200, concurrency: 5 });
   const store = new MemoryStore();
@@ -75,6 +78,7 @@ function makeProcessor() {
     store,
     siteLimiter,
     allowAddress: () => true,
+    ...(llm ? { llm } : {}),
   });
   const collect = (jobPayload: ReturnType<typeof payload>, attempt = 1) =>
     service.handleCollected({ payload: jobPayload, attempt });
@@ -328,6 +332,86 @@ describe('processor on PostgreSQL', () => {
         { protection_status: null },
         { protection_status: null },
       ]);
+    });
+  });
+
+  describe('AI', () => {
+    /** Answers with json, and keeps the requests. */
+    function fakeLlm(json: unknown) {
+      const requests: LlmRequest[] = [];
+      const llm: LlmClient = {
+        completeJson: (request) => {
+          requests.push(request);
+          return Promise.resolve(ok({ json, model: 'fake-1', inputTokens: 100, outputTokens: 20 }));
+        },
+      };
+      return { llm, requests };
+    }
+    const answer = {
+      summary: 'Road work near Kalsi.',
+      work: { locations: [{ state: 'Uttar Pradesh', district: 'Dehradun' }] },
+      money: { estimated_value_inr: 2450000.5, emd_inr: 49000 },
+      dates: { bid_submission_end: '2027-01-15T15:00:00+05:30' },
+    };
+    const aiRows = async () =>
+      (await db.query('SELECT summary, schema_version, model FROM tender_ai')).rows as unknown[];
+    const listing = async () =>
+      (
+        await db.query<Record<string, unknown>>(
+          'SELECT state, district, value_inr, emd_inr, closing_at, status FROM tenders',
+        )
+      ).rows;
+
+    it('saves the answer once and fills only the empty columns', async () => {
+      answers['/1.pdf'] = { status: 200, body: makeTextPdf(['Notice inviting tender']) };
+      answers['/2.pdf'] = { status: 200, body: makePdf('secret') };
+      const { llm, requests } = fakeLlm(answer);
+      const { collect } = makeProcessor(llm);
+      expect((await collect(payload())).isOk()).toBe(true);
+      expect((await collect(payload())).isOk()).toBe(true);
+
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.prompt).toContain('Notice inviting tender');
+      expect(requests[0]!.prompt).toContain('documents are locked');
+      expect(await aiRows()).toEqual([
+        { summary: 'Road work near Kalsi.', schema_version: 2, model: 'fake-1' },
+      ]);
+      expect(await listing()).toEqual([
+        {
+          state: 'UK',
+          district: 'Dehradun',
+          value_inr: '2450000.50',
+          emd_inr: '49000.00',
+          closing_at: new Date('2026-12-30T09:30:00Z'),
+          status: 'received',
+        },
+      ]);
+    });
+
+    it('a closing date from the AI is no change of the tender; a new title is read again', async () => {
+      const { llm, requests } = fakeLlm(answer);
+      const { collect } = makeProcessor(llm);
+      const undated = { closing_at: null, document_urls: [] };
+      await collect(payload(undated));
+      await collect(payload({ ...undated, collected_at: '2026-12-23T10:03:00Z' }));
+      expect(requests).toHaveLength(1);
+      expect(await listing()).toMatchObject([{ closing_at: new Date('2027-01-15T09:30:00Z') }]);
+
+      const renamed = { ...undated, title: 'Bridge', collected_at: '2026-12-24T10:03:00Z' };
+      await collect(payload(renamed));
+      expect(requests).toHaveLength(2);
+      expect(await aiRows()).toHaveLength(1);
+    });
+
+    it.each([
+      ['timeout', 'retryable'],
+      ['refused', 'permanent'],
+    ] as const)('%s is a %s failure and saves nothing', async (reason, kind) => {
+      const failure = new LlmError(reason, 'no answer');
+      const { collect } = makeProcessor({ completeJson: () => Promise.resolve(err(failure)) });
+      const result = await collect(payload({ document_urls: [] }));
+      expect(result._unsafeUnwrapErr()).toMatchObject({ kind });
+      expect(await aiRows()).toEqual([]);
     });
   });
 });

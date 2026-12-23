@@ -1,5 +1,6 @@
 import type { Db, DbClient } from '../../database/db';
-import type { DocumentResult, NormalizedTender, StoredTender } from './processor.types';
+import type { DocumentResult, NormalizedTender, StoredTender, TenderAi } from './processor.types';
+import type { AiInput } from './stages/ai-prompt';
 import { COLLECTED_EVENT } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
 
@@ -96,14 +97,16 @@ export class ProcessorRepository {
     );
   }
 
-  /** Overwrites the listing data of a tender that no user has seen yet. */
+  /** Overwrites the listing data of a tender that no user has seen yet; the AI reads it again. */
   async replaceListing(tx: DbClient, id: number, tender: NormalizedTender): Promise<void> {
     await tx.query(
       `UPDATE tenders SET title = $2, organisation = $3, state = $4, closing_at = $5,
-         fingerprint = $6, updated_at = now()
+         fingerprint = $6, district = NULL, value_inr = NULL, emd_inr = NULL, published_at = NULL,
+         updated_at = now()
        WHERE id = $1`,
       [id, tender.title, tender.organisation, tender.state, tender.closingAt, tender.fingerprint],
     );
+    await tx.query('DELETE FROM tender_ai WHERE tender_id = $1', [id]);
     await this.setDocuments(tx, id, tender.documentUrls);
   }
 
@@ -168,6 +171,61 @@ export class ProcessorRepository {
       documentId,
       text,
     ]);
+  }
+
+  /** What the AI stage reads, or undefined when the tender has an AI result already. */
+  async findAiInput(tenderId: number): Promise<AiInput | undefined> {
+    const { rows } = await this.db.query<{
+      title: string;
+      organisation: string;
+      closing_at: Date | null;
+      texts: string[];
+      documents_locked: boolean;
+    }>(
+      `SELECT t.title, t.organisation, t.closing_at,
+              coalesce(array_agg(d.extracted_text ORDER BY d.id)
+                       FILTER (WHERE d.extracted_text <> ''), '{}') AS texts,
+              coalesce(bool_or(d.protection_status IN ('protected', 'login_required')), false)
+                AS documents_locked
+       FROM tenders t
+       JOIN tender_versions v ON v.tender_id = t.id AND v.version_no = t.current_version
+       LEFT JOIN tender_documents d ON d.version_id = v.id
+       WHERE t.id = $1 AND NOT EXISTS (SELECT 1 FROM tender_ai a WHERE a.tender_id = t.id)
+       GROUP BY t.id`,
+      [tenderId],
+    );
+    const row = rows[0];
+    return row
+      ? {
+          title: row.title,
+          organisation: row.organisation,
+          closingAt: row.closing_at,
+          texts: row.texts,
+          documentsLocked: row.documents_locked,
+        }
+      : undefined;
+  }
+
+  /** Saves the AI result and fills the columns of the tender that are still empty. */
+  async saveAi(tx: DbClient, tenderId: number, ai: TenderAi): Promise<void> {
+    await tx.query(
+      `INSERT INTO tender_ai (tender_id, summary, fields_json, schema_version, model)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (tender_id) DO UPDATE
+       SET summary = excluded.summary, fields_json = excluded.fields_json,
+           schema_version = excluded.schema_version, model = excluded.model, created_at = now()`,
+      [tenderId, ai.summary, JSON.stringify(ai.fields), ai.schemaVersion, ai.model],
+    );
+    const { state, district, valueInr, emdInr, publishedAt, closingAt } = ai.listing;
+    await tx.query(
+      `UPDATE tenders
+       SET state = coalesce(state, $2), district = coalesce(district, $3),
+           value_inr = coalesce(value_inr, $4), emd_inr = coalesce(emd_inr, $5),
+           published_at = coalesce(published_at, $6), closing_at = coalesce(closing_at, $7),
+           updated_at = now()
+       WHERE id = $1`,
+      [tenderId, state, district, valueInr, emdInr, publishedAt, closingAt],
+    );
   }
 
   /** Makes the current version's documents exactly these URLs; rows that stay are untouched. */

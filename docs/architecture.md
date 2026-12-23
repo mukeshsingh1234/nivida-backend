@@ -407,7 +407,7 @@ erDiagram
 | tender\_sources | external\_id (VARCHAR 120), url (TEXT), first\_seen\_at, last\_seen\_at (TIMESTAMPTZ) | PK (source\_id, external\_id); FK source\_id, tender\_id. One row per portal a tender is on, see [duplicate detection](duplicate-detection.md) |
 | tender\_versions | version\_no (INT), changes\_json (JSONB), ai\_change\_note (TEXT), created\_at | PK id; FK tender\_id; unique (tender\_id, version\_no) |
 | tender\_documents | url (TEXT), storage\_path (TEXT), sha256 (CHAR 64), size\_bytes (BIGINT), protection\_status (enum, null until downloaded), extracted\_text (TEXT) | PK id; FK version\_id; unique (version\_id, url); index sha256 (AI cache) |
-| tender\_ai | summary (TEXT), fields\_json (JSONB, schema in AI Extraction Model below), schema\_version (INT), model (VARCHAR), embedding (VECTOR 1536\) | PK \= FK tender\_id; HNSW index on embedding |
+| tender\_ai | summary (TEXT), fields\_json (JSONB, schema in AI Extraction Model below), schema\_version (INT), model (VARCHAR), created\_at, embedding (VECTOR 1536\, added with the embedding stage) | PK \= FK tender\_id; HNSW index on embedding |
 | users | name (VARCHAR), email (CITEXT), phone (VARCHAR 15), role (user / admin), created\_at | PK id; unique email; unique phone |
 | otp\_codes | code\_hash (bcrypt), expires\_at, failed\_attempts (INT), locked\_until (TIMESTAMPTZ), created\_at | PK email (CITEXT); one row per email, deleted after a successful login |
 | business\_profiles | description (TEXT), base\_embedding and embedding (VECTOR 1536, original and feedback-adjusted), match\_threshold (REAL), feedback\_stats (JSONB), states (TEXT\[\]), min\_value, max\_value (NUMERIC), types (opportunity\_type\[\]) | PK id; FK user\_id; HNSW index on embedding |
@@ -434,6 +434,8 @@ erDiagram
 ### AI Extraction Model
 
 The LLM reads the important parts of the tender documents and must return one JSON object in the shape below. The processor validates it with a zod schema. A value the AI cannot find, or one that does not fit the schema, is stored as null; we never let it guess. Every field also gets a confidence value and the page it came from, so the web app can show low-confidence values with a warning and a user can check the source.
+
+The AI itself returns confidence and pages as one list, evidence (field, confidence, page), because some providers do not accept free keys in an answer schema; the processor turns it into the two maps. documents\_locked is set by the processor, not by the AI.
 
 The fields are grouped by what a contractor looks at when deciding whether to bid. Most of them are optional, because many tenders (especially notice-only or locked ones) do not have them.
 

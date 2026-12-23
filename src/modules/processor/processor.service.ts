@@ -1,5 +1,6 @@
 import { withTransaction } from '../../database/db';
 import type { Db, DbClient } from '../../database/db';
+import type { LlmClient } from '../../shared/ai/llm.client';
 import { MAX_ATTEMPTS } from '../../shared/queue/backoff';
 import { JobError } from '../../shared/queue/queue';
 import type { Job } from '../../shared/queue/queue';
@@ -10,6 +11,7 @@ import type { ProcessorMetrics } from './processor.metrics';
 import type { ProcessorRepository } from './processor.repository';
 import { collectedTenderSchema } from './processor.schemas';
 import type { NormalizedTender, StoredTender } from './processor.types';
+import { aiExtract } from './stages/ai-extract';
 import type { DocumentFetcher } from './stages/download-documents';
 import type { TextExtractor } from './stages/extract-text';
 import { normalize } from './stages/normalize';
@@ -22,12 +24,14 @@ export type ProcessorServiceDeps = {
   metrics: ProcessorMetrics;
   fetchDocument: DocumentFetcher;
   extractText: TextExtractor;
+  /** Without it the AI stage is skipped and tenders wait as received. */
+  llm?: LlmClient;
   now?: () => number;
 };
 
 const FOREIGN_KEY_VIOLATION = '23503';
 /**
- * A job starts no more downloads or text extractions after this time and goes on in its next attempt. It must stay well below
+ * A job starts no more downloads, text extractions or AI calls after this time and goes on in its next attempt. It must stay well below
  * the 10 minutes after which the queue takes a running job for crashed.
  */
 export const DOCUMENTS_BUDGET_MS = 4 * 60_000;
@@ -41,8 +45,8 @@ function hasChanged(stored: StoredTender, tender: NormalizedTender): boolean {
   return (
     stored.title !== tender.title ||
     stored.organisation !== tender.organisation ||
-    stored.state !== tender.state ||
-    stored.closingAt?.getTime() !== tender.closingAt?.getTime() ||
+    // The AI may have filled a closing date that the portal's list does not show.
+    (tender.closingAt !== null && stored.closingAt?.getTime() !== tender.closingAt.getTime()) ||
     [...stored.documentUrls].sort().join('\n') !== [...tender.documentUrls].sort().join('\n')
   );
 }
@@ -55,7 +59,7 @@ export class ProcessorService {
   }
 
   /**
-   * Handles tender.collected: stages 1 to 5 of the pipeline (processor.md). Safe to run twice:
+   * Handles tender.collected: stages 1 to 6 of the pipeline (processor.md). Safe to run twice:
    * the second run finds the tender unchanged and does only the work that is still missing.
    */
   async handleCollected(job: Pick<Job, 'payload' | 'attempt'>): Promise<Result<void, JobError>> {
@@ -94,7 +98,9 @@ export class ProcessorService {
     if (outcome === 'stale' || status !== 'received') return ok(undefined);
     const startedAt = this.now();
     const downloaded = await this.downloadDocuments(id, job.attempt, startedAt);
-    return downloaded.isErr() ? downloaded : this.extractTexts(id, startedAt);
+    if (downloaded.isErr()) return downloaded;
+    const read = await this.extractTexts(id, startedAt);
+    return read.isErr() ? read : this.readWithAi(id, startedAt);
   }
 
   /**
@@ -177,6 +183,43 @@ export class ProcessorService {
     return done === pending.length
       ? ok(undefined)
       : err(JobError.retryable(`${pending.length - done} documents have no text yet: out of time`));
+  }
+
+  /** Stage 6: once per tender; see checkAnswer for what is kept of the answer. */
+  private async readWithAi(tenderId: number, startedAt: number): Promise<Result<void, JobError>> {
+    const { llm, metrics, repo } = this.deps;
+    if (!llm) return ok(undefined);
+    const input = await repo.findAiInput(tenderId);
+    if (!input) return ok(undefined);
+    if (this.now() - startedAt > DOCUMENTS_BUDGET_MS) {
+      return err(JobError.retryable('the AI has not read the tender yet: out of time'));
+    }
+
+    const stopTimer = metrics.stageDuration.startTimer({ stage: 'ai' });
+    const extracted = await aiExtract(llm, input);
+    stopTimer();
+    if (extracted.isErr()) {
+      const { reason, message } = extracted.error;
+      metrics.aiFailures.inc({ reason });
+      const text = `AI extraction failed (${reason}): ${message}`;
+      return err(reason === 'refused' ? JobError.permanent(text) : JobError.retryable(text));
+    }
+    const { ai, usage, pagesLeftOut, pointsDropped } = extracted.value;
+    metrics.aiTokens.inc({ kind: 'input' }, usage.inputTokens);
+    metrics.aiTokens.inc({ kind: 'output' }, usage.outputTokens);
+    await withTransaction<void, never>(this.deps.db, async (tx) => {
+      await repo.saveAi(tx, tenderId, ai);
+      return ok(undefined);
+    });
+    logger.info('tender read by AI', {
+      tender_id: tenderId,
+      model: ai.model,
+      input_tokens: usage.inputTokens,
+      output_tokens: usage.outputTokens,
+      pages_left_out: pagesLeftOut,
+      points_dropped: pointsDropped,
+    });
+    return ok(undefined);
   }
 
   private async save(tx: DbClient, tender: NormalizedTender): Promise<Result<Saved, JobError>> {

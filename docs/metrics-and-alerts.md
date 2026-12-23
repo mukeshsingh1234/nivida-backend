@@ -76,7 +76,7 @@ Each module adds a few metrics that only make sense for it. They are created in 
 | processor | nivida\_duplicates\_total | counter; method | Duplicates found; method is exact\_key, score or doc\_hash |
 | processor | nivida\_ai\_tokens\_total | counter; kind | AI tokens used; kind is input or output |
 | processor | nivida\_ai\_cost\_rupees\_total | counter | Money spent on the AI API |
-| processor | nivida\_ai\_extraction\_failures\_total | counter; reason | Bad JSON, timeout or refused |
+| processor | nivida\_ai\_extraction\_failures\_total | counter; reason | Reason is bad\_json, timeout, refused or unavailable |
 | matcher | nivida\_matches\_total | counter | Tender and user pairs above the match threshold |
 | matcher | nivida\_match\_candidates | histogram | Users checked per tender before scoring |
 | matcher | nivida\_feedback\_total | counter; relevant, via | Feedback answers; via is app or link |

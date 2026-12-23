@@ -41,3 +41,21 @@ export type DocumentResult = {
   sha256: string | null;
   sizeBytes: number | null;
 };
+
+/** The checked result of the AI stage (tender_ai). */
+export type TenderAi = {
+  summary: string | null;
+  /** The JSON of architecture.md, AI Extraction Model. */
+  fields: Record<string, unknown>;
+  schemaVersion: number;
+  model: string;
+  /** Fills columns of tenders that the portal's list left empty. */
+  listing: {
+    state: string | null;
+    district: string | null;
+    valueInr: number | null;
+    emdInr: number | null;
+    publishedAt: Date | null;
+    closingAt: Date | null;
+  };
+};
