@@ -52,19 +52,22 @@ nivida-backend/
 │   │   │   ├── change-detection.ts      # row hash for change detection
 │   │   │   └── plugins/                 # plugin.ts, registry.ts, website.ts, classifier.ts, http.ts, site-request.ts, api-json.ts; browser later
 │   │   ├── processor/             # Tender Processor
-│   │   │   ├── processor.router.ts      # tender detail and save APIs
 │   │   │   ├── processor.service.ts     # tender.collected handler, changeStatus; later pipeline runner, amendments
 │   │   │   ├── processor.repository.ts  # tenders, sources, versions, documents, history; later tender_ai
+│   │   │   ├── tender-view.ts           # what other modules and the tender page see of a tender
 │   │   │   ├── processor.schemas.ts     # tender.collected payload (zod)
 │   │   │   ├── processor.metrics.ts     # processor metrics of metrics-and-alerts.md
 │   │   │   ├── tender-status.ts         # the allowed moves between tender states
 │   │   │   └── stages/                  # normalize.ts, download-documents.ts, inspect-file.ts, extract-text.ts, pdf.ts, ai-prompt.ts, ai-schema.ts, ai-extract.ts; later identify, amendment, download,
 │   │   │                                # extract-text, ai-extract, embed, save-publish
 │   │   ├── matcher/                   # Matching, recommendation, feedback
-│   │   │   ├── matcher.router.ts        # recommendations, feedback, /f/:token
-│   │   │   ├── matcher.middleware.ts    # verify signed feedback token
-│   │   │   ├── matcher.service.ts       # match, score, Rocchio update, explanation
-│   │   │   └── matcher.repository.ts    # profiles, matches, feedback (pgvector SQL)
+│   │   │   ├── matcher.router.ts        # business profile, recommendations, tender page, save, feedback, /f/:token
+│   │   │   ├── matcher.service.ts       # match jobs, feed, feedback; later Rocchio update
+│   │   │   ├── scoring.ts               # filters, score, reasons, feedback statistics
+│   │   │   ├── feedback-token.ts        # sign and verify /f/{token}
+│   │   │   ├── matcher.schemas.ts       # zod schemas
+│   │   │   ├── matcher.metrics.ts       # matcher metrics of metrics-and-alerts.md
+│   │   │   └── matcher.repository.ts    # profiles, matches, feedback (SQL)
 │   │   ├── notifier/                  # Notifier
 │   │   │   ├── notifier.router.ts       # provider webhooks
 │   │   │   ├── notifier.middleware.ts   # verify webhook signatures
@@ -180,10 +183,10 @@ All routes are under /api/v1. Request bodies and queries are validated with zod 
 | GET, PUT /me/business_profile | User | Business paragraph, states, value range, opportunity types |
 | GET, POST, PATCH, DELETE /me/channels | User | Alert channels; POST sends a verification code; PATCH turns a channel on or off |
 | POST /me/channels/{id}/verify | User | Confirm channel with the code |
-| GET /recommendations | User | Ranked matches with score, reason and badges (amended, documents locked) |
+| GET /recommendations | User | Ranked matches with score, reasons and badges (amended, documents locked); saved=true lists saved tenders |
 | GET /tenders/{id} | User | Tender detail, AI fields, documents, version history |
 | PUT, DELETE /tenders/{id}/save | User | Save or unsave a tender |
-| POST /feedback | User | {tender\_id, signal, reason?} from the dashboard |
+| POST /feedback | User | {tender\_id, relevant, reason?} from the dashboard |
 | GET, POST /f/{token} | Public (signed) | One-tap feedback from email; POST adds the reason |
 | GET, POST /u/{token} | Public (signed) | Unsubscribe link and one-click List-Unsubscribe target |
 | POST /me/feedback/reset | User | Reset learned preferences |

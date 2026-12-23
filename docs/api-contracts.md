@@ -117,7 +117,7 @@ Errors
 
 ### GET /me/business_profile and PUT /me/business_profile
 
-The business paragraph and filters used for matching. Saving the profile re-computes the profile vector in a queue job, so new matches start within a minute.
+The business paragraph and filters used for matching. Saving the profile ranks all open tenders again in a queue job, so new matches start within a minute. GET answers 404 NOT\_FOUND until the profile is saved for the first time.
 
 ```
 PUT request
@@ -125,7 +125,8 @@ PUT request
                   work up to 5 crore.",                  string, 50 to 1000 chars, required
   "states": ["UK", "UP"],                                at least 1, state codes
   "min_value": 1000000, "max_value": 50000000,           optional, min <= max
-  "types": ["tender"] }                                  tender | grant | auction | rfp
+  "types": ["tender"] }                                  tender | grant | auction | rfp; default ["tender"]
+min_value and max_value: null or left out means no limit
 
 200 OK
 { "description": "...", "states": ["UK","UP"], "min_value": 1000000, "max_value": 50000000,
@@ -133,6 +134,7 @@ PUT request
 
 Errors
 401 UNAUTHENTICATED
+404 NOT_FOUND          (GET, no profile saved yet)
 422 VALIDATION_ERROR   "Write at least 50 characters about your business."
 422 VALIDATION_ERROR   "Minimum value can't be more than maximum value."
 ```
@@ -176,19 +178,23 @@ Errors
 
 ### GET /recommendations
 
-The user's feed, best match first. Only open and amended tenders are returned, and tenders the user marked not relevant are left out.
+The user's feed, best match first. Only open and amended tenders are returned, and tenders the user marked not relevant are left out. With saved=true it lists the user's saved tenders instead: by closing date, soonest first, tenders without a date after them and closed ones last. A saved tender can have any status, and a score of 0 with no reasons when it does not fit the profile.
 
 ```
 Query
-?limit=20\&cursor=...\&state=UK\&min_value=1000000\&max_value=50000000\&closing_within_days=14
+?limit=20\&cursor=...\&state=UK\&min_value=1000000\&max_value=50000000\&closing_within_days=14\&saved=true
+state, min_value, max_value, closing_within_days (1 to 365) leave out tenders where that value is not known
 
 200 OK
 { "items": [
     { "tender_id": 90412, "title": "Construction of RCC road, km 12 to 18, Vikasnagar",
       "department": "PWD Uttarakhand", "state": "UK", "value": 2450000,
       "closing_at": "2027-01-06T11:00:00Z", "status": "open", "score": 0.87,
-      "reasons": ["road work", "Dehradun district", "value in your range"], "saved": false } ],
-  "next_cursor": "eyJzIjowLjg3LCJpZCI6OTA0MTJ9" }
+      "reasons": ["road work", "Dehradun district", "value in your range"],
+      "documents_locked": false, "saved": false, "feedback": { "relevant": false, "reason": "wrong_area" } } ],
+  "next_cursor": "eyJrIjotMC44NywiaWQiOjkwNDEyfQ" }
+feedback is the user's latest answer, or null; reason can be null
+state, value and closing_at can be null
 
 Errors
 401 UNAUTHENTICATED
@@ -209,9 +215,12 @@ Errors
       "detail": "Bids without a site visit certificate from the AE are rejected.", "page": 4 } ],
   "other_facts": [ { "label": "Defect liability period", "value": "3 years", "page": 9 } ],
   "low_confidence_fields": ["completion_period_days"],
-  "documents": [ { "name": "NIT.pdf", "url": "https\://...", "protection": "none" } ],
+  "documents": [ { "name": "NIT.pdf", "url": "https\://...", "protection": "readable" } ],
   "sources": [ { "portal": "uktenders.gov.in", "url": "https\://..." } ],
-  "amendments": [ { "at": "2026-12-28T09:00:00Z", "change": "closing date moved to 6 Jan" } ] }
+  "amendments": [ { "at": "2026-12-28T09:00:00Z", "change": "closing date moved to 6 Jan" } ],
+  "saved": false, "feedback": null }
+
+protection: readable | protected | password_supplied | login_required | failed. feedback has the shape of GET /recommendations. Every field except id, title, department, status and the lists can be null.
 
 notable_points and other_facts can be empty lists. low_confidence_fields lists the fields the AI was less than 70 percent sure of, so the web app can mark them.
 
@@ -233,7 +242,7 @@ Errors
 
 ### POST /feedback
 
-Relevant or not relevant on a tender. The latest answer wins, so a user can change their mind. It is stored in tender\_feedback and used by the matcher the next time it scores.
+Relevant or not relevant on a tender. The latest answer wins, so a user can change their mind. It is stored in feedback; a job then ranks the user's open tenders again. At most 60 answers per user per minute.
 
 ```
 Request
@@ -252,12 +261,17 @@ Errors
 
 ### GET /f/{token} and POST /f/{token}
 
-The one-tap feedback link inside a WhatsApp or email alert. No login is needed; the signed token carries user, tender and answer and is valid for 14 days. GET shows a small confirm page, POST records the answer.
+The one-tap feedback link inside a WhatsApp or email alert. No login is needed; the signed token carries user, tender and answer and is valid for 14 days. GET gives the data of a small confirm page and records nothing, because mail scanners open links; POST records the answer.
 
 ```
-POST /f/eyJ1Ijo4MTIsInQiOjkwNDEyLCJyIjoxfQ.x9Fk...
+GET /f/eyJ1Ijo4MTIsInQiOjkwNDEyLCJyIjoxfQ.x9Fk...
 200 OK
-{ "message": "Thanks, we will show you more tenders like this.", "tender_id": 90412 }
+{ "tender_id": 90412, "title": "Construction of RCC road, km 12 to 18, Vikasnagar", "relevant": true }
+
+POST /f/eyJ1Ijo4MTIsInQiOjkwNDEyLCJyIjoxfQ.x9Fk...
+{ "reason": "too_small" }              optional, only used with a not relevant link; values as in POST /feedback
+200 OK
+{ "message": "Thanks, you will see more tenders like this.", "tender_id": 90412 }
 
 Errors
 410 FEEDBACK_LINK_INVALID   "This link has expired. Open the tender in Nivida to give feedback."
@@ -286,7 +300,7 @@ Unsubscribing twice is fine and returns the same 200.
 
 ### POST /me/feedback/reset
 
-204 No Content   (all of the user's feedback is cleared; matching goes back to profile only)
+204 No Content   (all relevant / not relevant answers are cleared; matching goes back to profile only; saved tenders stay)
 
 ```
 Errors

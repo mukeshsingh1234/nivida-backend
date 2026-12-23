@@ -12,7 +12,7 @@ import { createDocumentFetcher } from './stages/download-documents';
 import type { DocumentFetcherDeps } from './stages/download-documents';
 import { createTextExtractor } from './stages/extract-text';
 
-export type { ProcessorService } from './processor.service';
+export type { ProcessorService, TenderDetail, TenderView } from './processor.service';
 
 export type ProcessorModuleDeps = {
   queue: Queue;
@@ -30,6 +30,7 @@ export function createProcessorModule(db: Db, deps: ProcessorModuleDeps): Proces
   const service = new ProcessorService({
     db,
     repo: new ProcessorRepository(db),
+    queue: deps.queue,
     metrics: createProcessorMetrics(deps.registry),
     extractText: createTextExtractor(deps.store),
     ...(deps.llm ? { llm: deps.llm } : {}),

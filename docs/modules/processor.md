@@ -239,7 +239,9 @@ How the AI is used:
 
 Not built yet in this stage: the provider's client and its cost metric, the cache by document hash across tenders, and LGD codes for locations.
 
-Not built yet: OCR and stages 7 and 8 (embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
+After the AI stage the tender is opened (pipeline\_finished) and tender.created is published in the same transaction. A tender the AI has not read stays received and nobody sees it. At start-up, tenders that were read earlier but are still received are opened too.
+
+Not built yet: OCR, stage 7 (embedding), the amendment flow, duplicate detection across sources and the hourly closing job. Until the closing job exists, lists leave out tenders whose closing date has passed. Tenders saved as received before the AI stage was switched on are not read by themselves: their tender.collected jobs are done.
 
 ## Related
 

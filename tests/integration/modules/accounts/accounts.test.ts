@@ -36,7 +36,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.query('TRUNCATE users, otp_codes, alert_channels RESTART IDENTITY');
+  await db.query('TRUNCATE users, otp_codes, alert_channels RESTART IDENTITY CASCADE');
 });
 
 /** A fresh app (and fresh rate-limit counters) on the real database. */

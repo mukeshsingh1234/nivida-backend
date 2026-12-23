@@ -12,6 +12,7 @@ import {
   createCollectorModule,
   createWebsitePlugin,
 } from './modules/collector';
+import { createMatcherModule } from './modules/matcher';
 import { createProcessorModule } from './modules/processor';
 import { createSmtpMailer } from './shared/email/mailer';
 import { SiteLimiter } from './shared/http/site-limiter';
@@ -65,7 +66,18 @@ async function main(): Promise<void> {
     encryption: env.S3_ENCRYPTION,
   });
   const siteLimiter = new SiteLimiter();
-  createProcessorModule(db, { queue, registry: metrics.registry, store, siteLimiter });
+  const processor = createProcessorModule(db, {
+    queue,
+    registry: metrics.registry,
+    store,
+    siteLimiter,
+  });
+  const matcher = createMatcherModule(db, {
+    queue,
+    registry: metrics.registry,
+    jwtSecret: env.JWT_SECRET,
+    tenders: processor.service,
+  });
   const collector = createCollectorModule(db, {
     jwtSecret: env.JWT_SECRET,
     queue,
@@ -82,7 +94,7 @@ async function main(): Promise<void> {
       env,
       metrics,
       checkDb: () => pingDb(db),
-      apiRouters: [accounts.router, collector.router],
+      apiRouters: [accounts.router, collector.router, matcher.router],
     }),
   );
   const metricsHttp = createServer(createMetricsApp(metrics));
@@ -94,6 +106,7 @@ async function main(): Promise<void> {
     .ensureBucket()
     .catch((error: unknown) => logger.error('object storage is not ready', { error }));
   await queue.start();
+  await processor.service.openReadTenders();
   await collector.service.initMetrics();
   collector.scheduler.start();
   logger.info('server started', { port: env.PORT, metrics_port: env.METRICS_PORT });
