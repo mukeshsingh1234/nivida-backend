@@ -242,6 +242,7 @@ erDiagram
         timestamptz next_run_at
         timestamptz running_since
         int consecutive_failures
+        timestamptz breaker_retry_at
     }
     collection_runs {
         bigint id PK
@@ -369,6 +370,7 @@ erDiagram
 | next\_run\_at | TIMESTAMPTZ | Yes | Index | Next scheduled run; null while paused |
 | running\_since | TIMESTAMPTZ | Yes |  | Set while a run is going (one run per source at a time) |
 | consecutive\_failures | INT | No | default 0 | Failed runs in a row; 5 pause the source |
+| breaker\_retry\_at | TIMESTAMPTZ | Yes |  | Next test run while the circuit breaker has paused the source; null otherwise, also when an admin paused it |
 | created\_at, updated\_at | TIMESTAMPTZ | No |  | Audit times |
 
 **tenders** \- one row per tender (or other opportunity, see Beyond Tenders), whatever the number of versions.

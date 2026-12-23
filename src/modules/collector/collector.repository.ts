@@ -1,5 +1,6 @@
 import type { Db, DbClient } from '../../database/db';
 import type {
+  BreakerRules,
   CollectionRun,
   DueSource,
   NewRun,
@@ -124,6 +125,7 @@ export class CollectorRepository {
   /**
    * Turns a source on (with its next run time) or off (next_run_at = null).
    * Turning it on also resets consecutive_failures, so the circuit breaker starts again.
+   * Both end the breaker's test runs: an admin's pause stays until an admin ends it.
    */
   async setActive(
     id: number,
@@ -132,7 +134,7 @@ export class CollectorRepository {
   ): Promise<Source | undefined> {
     const { rowCount } = await this.db.query(
       `UPDATE sources
-       SET active = $2, next_run_at = $3, updated_at = now(),
+       SET active = $2, next_run_at = $3, breaker_retry_at = NULL, updated_at = now(),
            consecutive_failures = CASE WHEN $2 THEN 0 ELSE consecutive_failures END
        WHERE id = $1`,
       [id, active, nextRunAt],
@@ -189,8 +191,8 @@ export class CollectorRepository {
   }
 
   /**
-   * Claims every active, due source that is not running by setting running_since in the same
-   * UPDATE. SKIP LOCKED keeps two ticks or two processes from claiming the same source.
+   * Claims every due source that is not running by setting running_since in the same UPDATE:
+   * active sources at next_run_at, sources paused by the breaker at breaker_retry_at. SKIP LOCKED keeps two ticks or two processes from claiming the same source.
    */
   async claimDueSources(now: Date): Promise<DueSource[]> {
     const { rows } = await this.db.query<{
@@ -201,16 +203,19 @@ export class CollectorRepository {
       config_json: Record<string, unknown>;
       schedule: string;
       last_success_at: Date | null;
+      is_breaker_test: boolean;
     }>(
       `WITH due AS (
          SELECT id FROM sources
-         WHERE active AND next_run_at <= $1 AND running_since IS NULL
-         ORDER BY next_run_at
+         WHERE running_since IS NULL
+           AND ((active AND next_run_at <= $1) OR (NOT active AND breaker_retry_at <= $1))
+         ORDER BY COALESCE(next_run_at, breaker_retry_at)
          FOR UPDATE SKIP LOCKED
        )
        UPDATE sources s SET running_since = $1, updated_at = now()
        FROM due WHERE s.id = due.id
        RETURNING s.id, s.name, s.type, s.base_url, s.config_json, s.schedule,
+         NOT s.active AS is_breaker_test,
          (SELECT max(ok.finished_at) FROM collection_runs ok
            WHERE ok.source_id = s.id AND ok.status = 'ok') AS last_success_at`,
       [now],
@@ -223,6 +228,7 @@ export class CollectorRepository {
       settings: row.config_json,
       schedule: row.schedule,
       lastSuccessAt: row.last_success_at,
+      isBreakerTest: row.is_breaker_test,
     }));
   }
 
@@ -231,7 +237,8 @@ export class CollectorRepository {
     await this.db.query(
       `UPDATE sources
        SET running_since = NULL, updated_at = now(),
-           next_run_at = CASE WHEN active THEN $2::timestamptz ELSE NULL END
+           next_run_at = CASE WHEN active THEN $2::timestamptz ELSE NULL END,
+           breaker_retry_at = CASE WHEN breaker_retry_at IS NOT NULL THEN $2::timestamptz END
        WHERE id = $1`,
       [id, nextRunAt],
     );
@@ -240,13 +247,15 @@ export class CollectorRepository {
   /**
    * Records a finished run and releases the source, in the caller's transaction.
    * A good run sets consecutive_failures to 0. A failed one adds 1, and at maxFailures the
-   * source is paused (active = false, next_run_at = null): the circuit breaker.
+   * circuit breaker pauses the source (active = false, next_run_at = null) until breaker_retry_at.
+   * A good test run turns the source on again; a failed one doubles the pause. A source that an
+   * admin paused has no breaker_retry_at and stays paused whatever the run says.
    */
   async finishRun(
     tx: DbClient,
     run: NewRun,
     nextRunAt: Date,
-    maxFailures: number,
+    breaker: BreakerRules,
   ): Promise<SourceAfterRun | undefined> {
     await tx.query(
       `INSERT INTO collection_runs (source_id, started_at, finished_at, status, detail, retried,
@@ -266,20 +275,45 @@ export class CollectorRepository {
       ],
     );
     // In SET, every column on the right is the value from before this UPDATE.
-    const { rows } = await tx.query<{ active: boolean; consecutive_failures: number }>(
+    const { rows } = await tx.query<{
+      active: boolean;
+      consecutive_failures: number;
+      breaker_retry_at: Date | null;
+    }>(
       `UPDATE sources SET
          running_since = NULL,
          consecutive_failures = CASE WHEN $2 THEN 0 ELSE consecutive_failures + 1 END,
-         active = active AND ($2 OR consecutive_failures + 1 < $4),
-         next_run_at = CASE WHEN active AND ($2 OR consecutive_failures + 1 < $4)
-                            THEN $3::timestamptz ELSE NULL END,
+         active = CASE WHEN $2 THEN active OR breaker_retry_at IS NOT NULL
+                       ELSE active AND consecutive_failures + 1 < $4 END,
+         next_run_at = CASE WHEN $2 AND (active OR breaker_retry_at IS NOT NULL)
+                              OR active AND consecutive_failures + 1 < $4
+                            THEN $3::timestamptz END,
+         breaker_retry_at = CASE WHEN NOT $2 AND consecutive_failures + 1 >= $4
+                                   AND (active OR breaker_retry_at IS NOT NULL)
+           THEN $5::timestamptz + make_interval(secs => LEAST(
+             $6::float8 * power(2, LEAST(consecutive_failures + 1 - $4, 20)), $7::float8) / 1000)
+           END,
          updated_at = now()
        WHERE id = $1
-       RETURNING active, consecutive_failures`,
-      [run.sourceId, run.status === 'ok', nextRunAt, maxFailures],
+       RETURNING active, consecutive_failures, breaker_retry_at`,
+      [
+        run.sourceId,
+        run.status === 'ok',
+        nextRunAt,
+        breaker.maxFailures,
+        run.finishedAt,
+        breaker.pauseMs,
+        breaker.maxPauseMs,
+      ],
     );
     const row = rows[0];
-    return row ? { active: row.active, consecutiveFailures: row.consecutive_failures } : undefined;
+    return row
+      ? {
+          active: row.active,
+          consecutiveFailures: row.consecutive_failures,
+          breakerRetryAt: row.breaker_retry_at,
+        }
+      : undefined;
   }
 
   /**

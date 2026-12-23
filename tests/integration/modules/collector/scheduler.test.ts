@@ -254,6 +254,80 @@ describe('collector scheduler on PostgreSQL', () => {
     expect(await sourceRow(id)).toMatchObject({ active: false, next_run_at: null });
   });
 
+  describe('circuit breaker test run', () => {
+    const HOUR = 60 * 60_000;
+    const later = (ms: number) => new Date(NOW.getTime() + ms);
+    const breakerRetryAt = async (id: number) =>
+      (
+        await db.query<{ breaker_retry_at: Date | null }>(
+          'SELECT breaker_retry_at FROM sources WHERE id = $1',
+          [id],
+        )
+      ).rows[0]?.breaker_retry_at;
+    const runAt = async (status: FetchResult['status'], at: Date) => {
+      const p = plugin({ status, tenders: [] });
+      const collector = makeCollector([p], at);
+      await collector.service.tick();
+      await collector.service.idle();
+      return p.calls;
+    };
+
+    it('pauses for 1 hour, doubles after a failed test, and a good test resumes', async () => {
+      const id = await addDueSource('a', { failures: 4 });
+      await runAt('blocked', NOW);
+      expect(await breakerRetryAt(id)).toEqual(later(HOUR));
+
+      expect(await runAt('blocked', later(HOUR - 1))).toBe(0);
+      expect(await runAt('blocked', later(HOUR))).toBe(1);
+      expect(await breakerRetryAt(id)).toEqual(later(3 * HOUR));
+      expect(await sourceRow(id)).toMatchObject({ active: false, next_run_at: null });
+
+      expect(await runAt('ok', later(3 * HOUR))).toBe(1);
+      expect(await breakerRetryAt(id)).toBeNull();
+      expect(await sourceRow(id)).toEqual({
+        active: true,
+        next_run_at: new Date('2026-12-22T13:10:00Z'),
+        running_since: null,
+        consecutive_failures: 0,
+      });
+    });
+
+    it('the pause is never longer than 24 hours', async () => {
+      const id = await addDueSource('a', { failures: 60 });
+      await runAt('blocked', NOW);
+      expect(await breakerRetryAt(id)).toEqual(later(24 * HOUR));
+    });
+
+    it('an admin pause ends the test runs, also while one is going', async () => {
+      const id = await addDueSource('a', { failures: 4 });
+      await runAt('blocked', NOW);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const slow = plugin(async () => {
+        await gate;
+        return { status: 'ok', tenders: [] };
+      });
+      const collector = makeCollector([slow], later(HOUR));
+      await collector.service.tick();
+      await collector.service.setSourceStatus(id, 'paused');
+      release();
+      await collector.service.idle();
+      expect(slow.calls).toBe(1);
+      expect(await sourceRow(id)).toMatchObject({ active: false, next_run_at: null });
+      expect(await breakerRetryAt(id)).toBeNull();
+    });
+
+    it('without a plugin for the type the test run waits for the next scheduled time', async () => {
+      const id = await addDueSource('a', { failures: 4 });
+      await runAt('blocked', NOW);
+      const collector = makeCollector([], later(HOUR));
+      await collector.service.tick();
+      await collector.service.idle();
+      expect(await breakerRetryAt(id)).toEqual(new Date('2026-12-22T11:10:00Z'));
+      expect((await sourceRow(id))?.active).toBe(false);
+    });
+  });
+
   describe('purge', () => {
     const DAY = 24 * 60 * 60_000;
     const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY);

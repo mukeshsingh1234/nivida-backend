@@ -55,7 +55,12 @@ export type DueSource = {
   schedule: string;
   /** finished_at of the last good run; plugins fetch what is new since then. */
   lastSuccessAt: Date | null;
+  /** The breaker had paused this source: the run is its test run. */
+  isBreakerTest: boolean;
 };
+
+/** When the circuit breaker opens and how long it pauses a source (collector.md). */
+export type BreakerRules = { maxFailures: number; pauseMs: number; maxPauseMs: number };
 
 /** A finished run, written to collection_runs in one row. */
 export type NewRun = {
@@ -72,4 +77,9 @@ export type NewRun = {
 };
 
 /** The source after a run: whether it is still active and its failures in a row. */
-export type SourceAfterRun = { active: boolean; consecutiveFailures: number };
+export type SourceAfterRun = {
+  active: boolean;
+  consecutiveFailures: number;
+  /** The next test run while the breaker has paused the source, otherwise null. */
+  breakerRetryAt: Date | null;
+};
