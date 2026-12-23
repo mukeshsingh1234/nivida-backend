@@ -3,7 +3,7 @@ import type { Entry, ZipFile } from 'yauzl';
 
 import type { OcrClient } from '../../../shared/ai/ocr.client';
 import type { ObjectStore } from '../../../shared/storage/object-store';
-import { isOldHindiFont, needsOcr } from './page-quality';
+import { textProblem } from './page-quality';
 import { readPdf } from './pdf';
 
 export type ExtractedText = {
@@ -65,10 +65,11 @@ export async function extractText(
   let pagesNotRead = 0;
 
   /** Replaces the pages of one PDF that have no usable text. */
-  const addOcr = async (pdf: Buffer, texts: string[]) => {
+  const addOcr = async (pdf: Buffer, raw: string[], texts: string[]) => {
     if (!ocr) return;
     for (const [index, text] of texts.entries()) {
-      if (!needsOcr(text)) continue;
+      const problem = textProblem(raw[index] ?? '');
+      if (!problem) continue;
       if (ocrPagesLeft <= 0 || ocrMsLeft <= 0) {
         pagesNotRead += 1;
         continue;
@@ -88,7 +89,7 @@ export async function extractText(
       ocrMsLeft -= spent;
       deadline += spent;
       const cleaned = cleanText(read ?? '');
-      if (cleaned.length > text.length || (cleaned && isOldHindiFont(text))) {
+      if (cleaned.length > text.length || (cleaned && problem === 'unreadable')) {
         texts[index] = cleaned;
         pagesFromOcr += 1;
       }
@@ -100,7 +101,7 @@ export async function extractText(
     const read = await readPdf(pdf, { timeoutMs, maxChars: charsLeft });
     const cleaned = read.pages.map(cleanText);
     charsLeft -= read.pages.reduce((sum, page) => sum + page.length, 0);
-    await addOcr(pdf, cleaned);
+    await addOcr(pdf, read.pages, cleaned);
     pages.push(...cleaned);
     if (!read.complete) problems.push(`${name ?? 'PDF'} not read to the end`);
   };

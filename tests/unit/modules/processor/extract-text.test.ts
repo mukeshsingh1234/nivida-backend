@@ -1,4 +1,7 @@
-import { isOldHindiFont } from '../../../../src/modules/processor/stages/page-quality';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { isOldHindiFont, textProblem } from '../../../../src/modules/processor/stages/page-quality';
 import type { OcrClient } from '../../../../src/shared/ai/ocr.client';
 import { cleanText, extractText } from '../../../../src/modules/processor/stages/extract-text';
 import { makePdf, makeTextPdf, makeZip } from '../../../helpers/files';
@@ -94,6 +97,13 @@ describe('extractText with OCR', () => {
     ]);
   });
 
+  it('reads a Hindi page whose PDF does not name all letters', async () => {
+    const pdf = readFileSync(join(__dirname, '../../../../ocr-service/tests/hindi.pdf'));
+    const { ocr, asked } = reader(() => Promise.resolve('कार्यालय'));
+    expect((await extractText(pdf, { ...limits, ocr })).text).toBe('कार्यालय');
+    expect(asked).toEqual([1]);
+  });
+
   it('keeps the text of a page that OCR cannot read', async () => {
     const { ocr } = reader(() => Promise.resolve(null));
     expect(await extractText(makeTextPdf(['Page 7', '']), { ...limits, ocr })).toMatchObject({
@@ -130,6 +140,19 @@ describe('extractText with OCR', () => {
   it('fails when the service is down, so the job is tried again', async () => {
     const { ocr } = reader(() => Promise.reject(new Error('down')));
     await expect(extractText(makeTextPdf(['']), { ...limits, ocr })).rejects.toThrow('down');
+  });
+});
+
+describe('textProblem', () => {
+  const good = 'निविदा सूचना संख्या 47 कार्य का नाम सड़क का निर्माण '.repeat(5);
+  it.each([
+    ['good text', good, null],
+    ['one unknown sign, such as a bullet', `\uf0b7 ${good}`, null],
+    ['many unknown letters', good.replaceAll('ि', '\0'), 'unreadable'],
+    ['almost nothing', 'Page 7', 'short'],
+    ['only unknown letters', '\0'.repeat(300), 'unreadable'],
+  ])('%s', (_name, text, expected) => {
+    expect(textProblem(text)).toBe(expected);
   });
 });
 

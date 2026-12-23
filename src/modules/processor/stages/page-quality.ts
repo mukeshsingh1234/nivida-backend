@@ -13,9 +13,18 @@ const OLD_FONT_WORDS = new Set(
 const MIN_OLD_FONT_WORDS = 3;
 const MIN_OLD_FONT_SHARE = 0.05;
 
-/** Whether the text layer of a page is no use, so that the page has to be read with OCR. */
-export function needsOcr(text: string): boolean {
-  return text.replace(/\s/g, '').length < MIN_PAGE_CHARS || isOldHindiFont(text);
+/** Characters a PDF has no letter for. Many Hindi PDFs lose their vowel signs this way. */
+const UNKNOWN_CHARS = /[\0\ufffd\p{Co}]/gu;
+const MIN_UNKNOWN_CHARS = 3;
+const MIN_UNKNOWN_SHARE = 0.02;
+
+/** What is wrong with the text layer of a page, as it came out of the PDF (before cleanText). */
+export function textProblem(raw: string): 'short' | 'unreadable' | null {
+  const chars = raw.replace(/\s/g, '').length;
+  const unknown = raw.match(UNKNOWN_CHARS)?.length ?? 0;
+  const broken = unknown >= MIN_UNKNOWN_CHARS && unknown / chars >= MIN_UNKNOWN_SHARE;
+  if (broken || isOldHindiFont(raw)) return 'unreadable';
+  return chars < MIN_PAGE_CHARS ? 'short' : null;
 }
 
 /** Text of an old Hindi font: the page shows Hindi, but the file holds Latin letters. */
