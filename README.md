@@ -25,6 +25,8 @@ npm run migrate
 npm run dev                   # API on http://localhost:4000, metrics on http://localhost:9100/metrics
 ```
 
+Scanned pages are read by the OCR service. Start it with `docker compose --profile ocr up -d --build` (the first build downloads about 500 MB; it may use up to 2 GB of memory) and set `OCR_URL=http://localhost:8868` in `.env`.
+
 Check it: `curl localhost:4000/health` returns `{"status":"ok","db":"ok","version":"0.0.0-dev"}`.
 
 Sign in locally: `POST /api/v1/auth/otp/request` with `{"email": "you@example.com"}`, read the code in Mailpit (http://localhost:8025), then `POST /api/v1/auth/otp/verify` with the email and code. To make yourself admin: `UPDATE users SET role = 'admin' WHERE email = 'you@example.com';`

@@ -14,6 +14,7 @@ import {
 } from './modules/collector';
 import { createProcessorModule } from './modules/processor';
 import { ClaudeClient } from './shared/ai/claude.client';
+import { createOcrClient } from './shared/ai/ocr.client';
 import { createSmtpMailer } from './shared/email/mailer';
 import { SiteLimiter } from './shared/http/site-limiter';
 import { createMetrics } from './shared/metrics/metrics';
@@ -66,12 +67,14 @@ async function main(): Promise<void> {
     encryption: env.S3_ENCRYPTION,
   });
   const siteLimiter = new SiteLimiter();
+  if (!env.OCR_URL) logger.warn('OCR is off: OCR_URL is not set, scanned pages stay empty');
   if (!env.ANTHROPIC_API_KEY) logger.warn('AI is off: ANTHROPIC_API_KEY is not set');
   createProcessorModule(db, {
     queue,
     registry: metrics.registry,
     store,
     siteLimiter,
+    ...(env.OCR_URL ? { ocr: createOcrClient(env.OCR_URL, metrics) } : {}),
     ...(env.ANTHROPIC_API_KEY
       ? {
           llm: new ClaudeClient({

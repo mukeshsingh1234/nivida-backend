@@ -196,7 +196,7 @@ Built so far:
 * **Download documents** (`stages/download-documents.ts`, `stages/inspect-file.ts`, `stages/pdf.ts`): every document is downloaded, inspected and stored in object storage; tender\_documents gets the protection status, path, SHA-256 and size. nivida\_processor\_stage\_duration\_seconds records the stage download.
 * **Extract text** (`stages/extract-text.ts`, `stages/pdf.ts`): the text of every readable PDF, and of the PDFs inside a ZIP, is saved in tender\_documents.extracted\_text (stage extract).
 * **AI extraction** (`stages/ai-prompt.ts`, `ai-schema.ts`, `ai-extract.ts`) works with any LlmClient (`src/shared/ai/llm.client.ts`). The provider is Claude (`claude.client.ts`):
-  * **On or off:** the stage runs only when `ANTHROPIC_API_KEY` is set. Keep it off until scanned PDFs (OCR) and old Hindi fonts are handled: such text cannot be read yet, a tender is sent to the AI once, and its answer is kept.
+  * **On or off:** the stage runs only when `ANTHROPIC_API_KEY` is set. Switch on OCR first and check it on real tenders: a tender is sent to the AI once, and its answer is kept.
   * **Model:** `AI_MODEL`, by default claude-haiku-5-5 with medium effort. The quality is not measured on real tenders yet.
   * **Answer:** structured outputs make the answer follow the JSON Schema. The AI returns a list with only the fields it found, because Claude Haiku 5.5 allows 16 nullable values in a schema and the model has 39 single fields.
   * **Limits:** one call takes 2 minutes at most, with the SDK's 2 retries. A refusal is a permanent failure; a timeout, a bad answer or an API error is tried again by the queue.
@@ -226,12 +226,16 @@ Passwords published in a notice are not used yet: such a file is protected.
 
 How text is read:
 
-* **Pages stay apart.** Pages are separated by a form feed. A page without text, usually a scan, is an empty page. OCR is not built, so a fully scanned PDF has no text; the log line "tender document text read" has the number of such pages.
+* **Pages stay apart.** Pages are separated by a form feed. A page without text is an empty page. The log line "tender document text read" has the number of such pages and of the pages read with OCR.
 * extracted\_text is null until the document was read, and empty when it gave nothing, so it is not read twice.
 * **Limits:** 2 minutes and 5 million characters a document; in a ZIP 50 PDFs of up to 50 MB each, unpacked in memory. What was read before a limit is kept, and the log says what was left out. Other files in a ZIP, ZIPs inside a ZIP and PDFs with a password inside a ZIP are left out.
-* **Old Hindi fonts.** PDFs typed in fonts such as Kruti Dev show Hindi but hold Latin letters, so their text is unreadable. This is not detected yet; it must be solved before the AI stage uses the text, for example by reading such pages with OCR.
+* **OCR** (`ocr-service/`, `src/shared/ai/ocr.client.ts`) reads a page when its text layer has fewer than 100 characters or is typed in an old Hindi font. It runs only when `OCR_URL` is set. One model reads Hindi and English; Hindi digits become 0-9.
+  * **Old Hindi fonts.** PDFs typed in Kruti Dev or DevLys show Hindi but hold Latin letters. Such a page is recognised by common words (ds is के, esa is में). Other old fonts, such as Chanakya, are not recognised yet.
+  * **Limits:** 20 pages and 2.5 minutes a document. The pages read before a limit are kept, and the log says how many were not read. When the service gives no answer the job is tried again.
+  * **The service** has no authentication, so it must stay on the internal network. It has no write access and 2 GB of memory, and reads one page at a time. A page that takes more than a minute ends the process; Docker starts it again.
+  * **Measured** on two made-up notices, blurred like a bad scan, with 2 CPU cores: about 4 seconds a page, 2 to 3% wrong characters in Hindi and under 1% in English. Not measured on real tenders yet.
 
-To see what is read from real files, without a database: `npm run check:documents -- <file or folder>`. A Hindi PDF with 0 Hindi letters uses an old font.
+To see what is read from real files, without a database: `npm run check:documents -- <file or folder> [--ocr]`. A Hindi PDF with 0 Hindi letters uses an old font.
 
 How the AI is used:
 
@@ -242,9 +246,9 @@ How the AI is used:
 * **Failures.** A refusal is permanent; bad JSON, a timeout and an unavailable provider are retried.
 * Text inside documents is not trusted: the prompt marks it as data, and the checks above apply to every answer.
 
-Not built yet in this stage: the provider's client and its cost metric, the cache by document hash across tenders, and LGD codes for locations.
+Not built yet in this stage: the cache by document hash across tenders, and LGD codes for locations.
 
-Not built yet: OCR and stages 7 and 8 (embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
+Not built yet: stages 7 and 8 (embedding, save and publish), the amendment flow, duplicate detection across sources and the hourly closing job. Until the pipeline is complete every tender stays received and tender.created is not published. The stage that comes next must also pick up tenders already saved as received.
 
 ## Related
 

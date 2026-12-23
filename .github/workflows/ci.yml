@@ -40,6 +40,18 @@ jobs:
           promtool check rules /ops/rules/nivida.yml
           promtool test rules /ops/tests/nivida.test.yml
 
+  ocr-service:
+    name: OCR service
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t nivida-ocr ocr-service
+      - name: Read a Hindi page, without internet
+        run: |
+          docker run --rm --network none --memory 2g -v "$PWD/ocr-service/tests:/app/tests:ro" \
+            nivida-ocr python -m unittest discover -s tests
+
   integration:
     name: Integration tests and coverage (Testcontainers)
     needs: check

@@ -49,6 +49,11 @@ describe('parseEnv', () => {
     expect(parseEnv({ ...valid, SMTP_SECURE: 'true' }).SMTP_SECURE).toBe(true);
   });
 
+  it('OCR_URL can be empty but not wrong', () => {
+    expect(parseEnv({ ...valid, OCR_URL: '' }).OCR_URL).toBeUndefined();
+    expect(() => parseEnv({ ...valid, OCR_URL: 'ocr' })).toThrow('OCR_URL');
+  });
+
   it('an empty ANTHROPIC_API_KEY means no key', () => {
     expect(parseEnv({ ...valid, ANTHROPIC_API_KEY: ' ' }).ANTHROPIC_API_KEY).toBeUndefined();
     expect(parseEnv({ ...valid, ANTHROPIC_API_KEY: 'k' }).ANTHROPIC_API_KEY).toBe('k');

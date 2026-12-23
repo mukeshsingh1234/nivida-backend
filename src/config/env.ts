@@ -39,6 +39,11 @@ const envSchema = z.object({
   S3_ACCESS_KEY_ID: z.string({ error: 'is required' }).min(1, 'is required'),
   S3_SECRET_ACCESS_KEY: z.string({ error: 'is required' }).min(1, 'is required'),
   S3_ENCRYPTION: z.enum(['AES256', 'none'], { error: 'must be AES256 or none' }).default('AES256'),
+  // Empty or missing: scanned pages are not read.
+  OCR_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.url({ error: 'must be the URL of the OCR service, e.g. http://localhost:8868' }).optional(),
+  ),
   // Empty or missing: the AI stage is switched off.
   ANTHROPIC_API_KEY: z
     .string()
