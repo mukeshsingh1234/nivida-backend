@@ -29,6 +29,12 @@ export type StoredTender = {
   lastSeenAt: Date;
 };
 
+/** One entry of tender_versions.changes_json. text is shown to users. */
+export type TenderChange = {
+  field: 'closing_at' | 'title' | 'organisation' | 'documents';
+  text: string;
+};
+
 /** tender_documents.protection_status; password_supplied is not used yet. */
 export type ProtectionStatus =
   'readable' | 'protected' | 'password_supplied' | 'login_required' | 'failed';

@@ -50,7 +50,7 @@ classDiagram
 * A mail server answer of 5xx is permanent. A failed login of our own to the mail server (EAUTH) is temporary: it says nothing about the user's address.
 * If the process stops while an email is being sent, nobody knows whether it arrived. The alert becomes dead instead of being sent twice; replaying the job sends it again.
 
-Not built yet: WhatsApp (needs a provider and approved templates), tender.amended alerts (the amendment flow does not exist yet), the fallback channel, disabling a channel after a permanent error, provider webhooks (so sent never becomes delivered) and the daily digest. The sections below describe the full design.
+Not built yet: WhatsApp (needs a provider and approved templates), alerts about changes of a tender (tender.amended only updates the matches; the idempotency key will need the version number), the fallback channel, disabling a channel after a permanent error, provider webhooks (so sent never becomes delivered) and the daily digest. The sections below describe the full design.
 
 ## Unsubscribe
 
