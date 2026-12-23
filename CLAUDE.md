@@ -102,7 +102,7 @@ Before saying a task is done: `npm run lint`, `npm run typecheck` and the releva
 
 ## How to work in this repo
 
-- Work phase by phase as in the Phase-wise Development Plan of `backend-lld.md`. Current phase: **Phase 2 — Collection**. Its parser tests still wait for saved pages of 4 portals, so on 23 December 2026 the developer agreed to start the parts of **Phase 3 — Processing + AI** that do not need them. Phase 1 (setup, queue, accounts) was reviewed and approved on 22 December 2026. Update this line when a phase is finished.
+- Work phase by phase as in the Phase-wise Development Plan of `backend-lld.md`. **Status on 23 December 2026:** Phase 1 was reviewed and approved on 22 December 2026. The main parts of Phases 2 to 5 are built (collector, processor with OCR and AI, matcher with word matching, email alerts) and some of Phase 6 (admin pages); they wait for the developer's and Pranav Sir's review. What is built and what is left is in `docs/project-status.md`. Most important open work: one portal that is collected reliably, the AI checked on real tenders, embeddings, WhatsApp, deployment. Update this line when the status changes.
 - One task = one branch = one pull request. Keep PRs small enough to review in one sitting.
 - Write or update tests in the same PR as the code.
 - **Update the docs in the same PR as the code (see the rule at the top).**
