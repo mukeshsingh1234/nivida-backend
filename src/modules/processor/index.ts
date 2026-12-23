@@ -20,7 +20,7 @@ export type ProcessorModuleDeps = {
   store: ObjectStore;
   /** The limiter the collector plugins use, so one portal sees one request rate. */
   siteLimiter: SiteLimiter;
-  /** Not given until an AI provider is chosen: tenders then stay received. */
+  /** Not given when the AI is switched off (no API key). */
   llm?: LlmClient;
 } & Pick<DocumentFetcherDeps, 'allowAddress'>;
 export type ProcessorModule = { service: ProcessorService };

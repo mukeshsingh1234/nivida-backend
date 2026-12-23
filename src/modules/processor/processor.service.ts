@@ -198,6 +198,12 @@ export class ProcessorService {
     const stopTimer = metrics.stageDuration.startTimer({ stage: 'ai' });
     const extracted = await aiExtract(llm, input);
     stopTimer();
+    const used = extracted.isOk() ? extracted.value.usage : extracted.error.usage;
+    if (used) {
+      metrics.aiTokens.inc({ kind: 'input' }, used.inputTokens);
+      metrics.aiTokens.inc({ kind: 'output' }, used.outputTokens);
+      metrics.aiCost.inc(used.costInr);
+    }
     if (extracted.isErr()) {
       const { reason, message } = extracted.error;
       metrics.aiFailures.inc({ reason });
@@ -205,8 +211,6 @@ export class ProcessorService {
       return err(reason === 'refused' ? JobError.permanent(text) : JobError.retryable(text));
     }
     const { ai, usage, pagesLeftOut, pointsDropped } = extracted.value;
-    metrics.aiTokens.inc({ kind: 'input' }, usage.inputTokens);
-    metrics.aiTokens.inc({ kind: 'output' }, usage.outputTokens);
     await withTransaction<void, never>(this.deps.db, async (tx) => {
       await repo.saveAi(tx, tenderId, ai);
       return ok(undefined);

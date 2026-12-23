@@ -36,6 +36,8 @@ describe('parseEnv', () => {
       SMTP_SECURE: false,
       S3_REGION: 'us-east-1',
       S3_ENCRYPTION: 'AES256',
+      AI_MODEL: 'claude-haiku-5-5',
+      AI_USD_TO_INR: 90,
       QUEUE_POLL_INTERVAL_MS: 2000,
       QUEUE_CONCURRENCY: 5,
       APP_VERSION: '0.0.0-dev',
@@ -45,6 +47,11 @@ describe('parseEnv', () => {
 
   it('reads SMTP_SECURE=true as true', () => {
     expect(parseEnv({ ...valid, SMTP_SECURE: 'true' }).SMTP_SECURE).toBe(true);
+  });
+
+  it('an empty ANTHROPIC_API_KEY means no key', () => {
+    expect(parseEnv({ ...valid, ANTHROPIC_API_KEY: ' ' }).ANTHROPIC_API_KEY).toBeUndefined();
+    expect(parseEnv({ ...valid, ANTHROPIC_API_KEY: 'k' }).ANTHROPIC_API_KEY).toBe('k');
   });
 
   it('turns numeric strings into numbers', () => {

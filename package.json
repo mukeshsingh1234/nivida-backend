@@ -24,6 +24,7 @@
     "test:coverage": "jest --selectProjects unit integration --runInBand --coverage"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@aws-sdk/client-s3": "^3.1196.0",
     "bcryptjs": "^3.0.3",
     "cheerio": "^1.2.0",
