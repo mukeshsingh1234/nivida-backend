@@ -96,6 +96,7 @@ npm run typecheck             # tsc --noEmit
 npm test                      # unit tests
 npm run test:integration      # Testcontainers + Supertest
 npm run test:e2e              # full stack
+npm run test:load             # 1,000 tenders and 10,000 alerts, about 3 minutes
 ```
 
 Before saying a task is done: `npm run lint`, `npm run typecheck` and the relevant tests must pass.

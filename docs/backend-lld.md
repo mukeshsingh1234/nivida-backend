@@ -228,7 +228,7 @@ Tests follow the testing pyramid: many fast unit tests, fewer integration tests,
 | Integration | Parts working with real infrastructure: repositories and migrations on PostgreSQL \+ pgvector, vector search, queue retry / DLQ / restart recovery on queue\_jobs, document storage, routes with middleware and a real database, webhooks | Jest \+ Testcontainers (PostgreSQL with pgvector, SeaweedFS), Supertest, nock for HTTP mocks | Every pull request |
 | End to end | Full stack on docker compose with a fake portal and fake AI: source collected \-\> tender processed \-\> match \-\> email in Mailpit \-\> click Relevant \-\> next ranking changes; amendment alert; failed channel goes to retry and DLQ | Jest e2e suite \+ Playwright suite in the frontend repo | Nightly and before every phase review |
 | AI quality | Extraction accuracy on 30 hand-checked PDFs; top-10 relevance on a labelled set | Evaluation script, results stored per run | Weekly and when a prompt or model changes |
-| Load | Burst of 1,000 tenders and 10,000 alerts on one instance; queue lag and response times | k6 | Phase 6 |
+| Load | Burst of 1,000 tenders that the AI has read and 10,000 alerts on one instance, with 20 users opening pages. Fails when an alert is lost, sent twice or later than 30 minutes, or when the API is slower than 500 ms (p95) or has 1% errors. `npm run test:load`, about 3 minutes; `-- --tenders 100` takes one. Not in CI, because shared machines give no steady numbers | k6 in Docker, tests/load | Phase 6 |
 
 * **Coverage target:** at least 85 percent line coverage for service and middleware code; overall at least 75 percent. Coverage cannot drop in a pull request.
 

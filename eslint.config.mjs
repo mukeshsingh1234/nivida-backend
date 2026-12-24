@@ -99,7 +99,12 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['*.mjs', 'scripts/*.mjs', 'src/modules/processor/stages/*.mjs'],
+          allowDefaultProject: [
+            '*.mjs',
+            'scripts/*.mjs',
+            'tests/load/*.mjs',
+            'src/modules/processor/stages/*.mjs',
+          ],
         },
         tsconfigRootDir: import.meta.dirname,
       },
@@ -161,6 +166,12 @@ export default tseslint.config(
     files: ['**/*.mjs'],
     ...tseslint.configs.disableTypeChecked,
     languageOptions: { globals: { process: 'readonly', console: 'readonly' } },
+  },
+  {
+    // Runs in k6, not in Node.js: k6 has its own globals and calls the default export.
+    files: ['tests/load/api.mjs'],
+    languageOptions: { globals: { __ENV: 'readonly', open: 'readonly' } },
+    rules: { 'no-restricted-syntax': 'off' },
   },
   {
     files: ['eslint.config.mjs', 'jest.config.mjs'],

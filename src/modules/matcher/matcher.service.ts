@@ -118,13 +118,21 @@ export class MatcherService {
     let found = 0;
     for (;;) {
       const profiles = await this.deps.repo.listProfiles(after, PROFILE_BATCH);
-      for (const profile of profiles) {
-        const result = open ? this.match(profile, tender, now) : undefined;
+      const results = profiles.map((profile) => ({
+        profile,
+        result: open ? this.match(profile, tender, now) : undefined,
+      }));
+      // Most profiles do not fit, so they are handled together (tests/load).
+      const others = results.filter(({ result }) => !result).map(({ profile }) => profile.userId);
+      if (others.length > 0) {
         await withTransaction<void, never>(this.deps.db, async (tx) => {
-          if (!result) {
-            await this.deps.repo.deleteMatches(tx, tenderId, [profile.userId]);
-            return ok(undefined);
-          }
+          await this.deps.repo.deleteMatches(tx, tenderId, others);
+          return ok(undefined);
+        });
+      }
+      for (const { profile, result } of results) {
+        if (!result) continue;
+        await withTransaction<void, never>(this.deps.db, async (tx) => {
           const created = await this.deps.repo.upsertMatch(tx, profile.userId, result);
           found += 1;
           if (created) {

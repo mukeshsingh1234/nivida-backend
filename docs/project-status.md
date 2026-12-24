@@ -57,6 +57,7 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 | Unit tests | 500 pass |
 | Integration tests on a real PostgreSQL | 168 pass |
 | Web app against this backend | 20 browser tests pass |
+| Load test (`npm run test:load`), developer machine with 4 cores | 1,000 tenders ready at once, 1,000 users: 10,000 emails, none twice, the last one after 146 s (target 30 minutes). API at the same time: p95 71 ms, no errors |
 | Compiled server on an empty database | Migrations, login and business profile work; the server stops cleanly |
 
 **Not checked on real data:**
@@ -64,7 +65,7 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 - **AI:** the real Claude API has never been called. Tests use a stand-in.
 - **OCR:** measured only on pages we made and blurred ourselves (wrong characters: Hindi 2 to 3%, English under 1%), not on real tenders.
 - **Portals:** no portal is collected reliably yet. The NIC portals and CPPP did not give their lists to our plugins, uktenders.gov.in asks for a CAPTCHA, and live runs against GeM end with errors. See [collector.md](modules/collector.md#tables-and-build-status).
-- **Load:** no load test was done.
+- **Load of the first stages:** the load test starts at tenders that the AI has read. Portals, documents, OCR and the AI were not put under load.
 
 ## What is left
 
@@ -84,7 +85,6 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 - A fallback channel
 - Finding the same tender on two portals ([duplicate-detection.md](duplicate-detection.md))
 - LGD codes for places, fonts other than Kruti Dev
-- Load test
 - Grants, auctions and private RFPs
 
 ## Run it
