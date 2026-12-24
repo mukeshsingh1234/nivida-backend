@@ -33,7 +33,7 @@ The modules talk through a queue in PostgreSQL. A failed job is tried again; aft
 | OCR | Python service with PaddleOCR and ONNX Runtime (`ocr-service/`) |
 | Documents | S3 API; SeaweedFS locally |
 | Email | SMTP; Mailpit locally |
-| Monitoring | Prometheus metrics and alert rules, winston logs |
+| Monitoring | Prometheus metrics, 19 alert rules with runbooks (no Prometheus server yet), winston logs |
 | Tests | Jest, Supertest, Testcontainers, GitHub Actions |
 
 ## What is built

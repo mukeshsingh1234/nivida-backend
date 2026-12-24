@@ -93,11 +93,11 @@ Each module adds a few metrics that only make sense for it. They are created in 
 
 ## Alert rules
 
-We alert on what the user would feel (errors, slow pages, late alerts, missing tenders), not on every internal number. All rules live in ops/prometheus/rules/nivida.yml. Built so far: SourcePaused; the other rules, Prometheus and Alertmanager are not set up yet, so no alert is sent to anyone yet. The numbers below are where we start; after the first month we will tune them from real data.
+We alert on what the user would feel (errors, slow pages, late alerts, missing tenders), not on every internal number. All rules live in ops/prometheus/rules/nivida.yml. All rules of the table are there except SpamComplaints, whose metrics need the email provider's webhook. Prometheus and Alertmanager are not set up yet, so no alert is sent to anyone yet. AppDown expects scrape jobs named nivida-..., for example nivida-api. The numbers below are where we start; after the first month we will tune them from real data.
 
 | Alert | Expression | For | Severity | What to check first |
 | :---- | :---- | :---- | :---- | :---- |
-| AppDown | up{job=\~"nivida-.\*"} \== 0 | 2m | critical | Is the process running? pm2 logs, last deploy |
+| AppDown | up{job=\~"nivida-.\*"} \== 0 | 2m | critical | Is the process running? Its log, last deploy |
 | HighErrorRate | sum(rate(nivida\_http\_requests\_total{status\_class="5xx"}\[5m\])) / sum(rate(nivida\_http\_requests\_total\[5m\])) \> 0.02 | 5m | critical | Error logs by request\_id, DB health |
 | SlowAPI | histogram\_quantile(0.95, sum by (le) (rate(nivida\_http\_request\_duration\_seconds\_bucket\[5m\]))) \> 1 | 10m | warning | Slow queries, DB pool waiting |
 | QueueBacklog | sum(nivida\_queue\_jobs\_pending) \> 2000 | 15m | critical | Is the worker alive? Which topic is growing |
@@ -117,6 +117,8 @@ We alert on what the user would feel (errors, slow pages, late alerts, missing t
 | SpamComplaints | sum(increase(nivida\_spam\_complaints\_total{channel="email"}\[7d\])) / sum(increase(nivida\_alerts\_delivered\_total{channel="email"}\[7d\])) \> 0.001 | 1h | critical | Gmail starts sending us to spam near 0.3 percent; check alert volume and relevance, make the unsubscribe link more visible |
 | RelevantRateDrop | nivida\_feedback\_relevant\_ratio \< 0.4 | 1d | info | Matching quality fell; check recent changes |
 | LoginFailures | sum(rate(nivida\_logins\_total{outcome=\~"invalid\|locked"}\[10m\])) \> 1 | 10m | warning | Someone guessing OTPs; check IPs in logs |
+
+After a restart the collector sets the last good run and the paused flag of every source from the database, and starts its run counters at 0. Without that SourceStale would stay silent after a restart, and increase() would miss the first failed run.
 
 Rates are always a ratio of two rates over the same window, so a quiet night with very little traffic does not look like a failure.
 

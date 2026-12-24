@@ -155,12 +155,21 @@ export class CollectorRepository {
     return rows.map(toRun);
   }
 
-  /** Every source's name and active flag, to set nivida_collector_source_paused after a restart. */
-  async listSourceStates(): Promise<{ name: string; active: boolean }[]> {
-    const { rows } = await this.db.query<{ name: string; active: boolean }>(
-      'SELECT name, active FROM sources',
+  /** What the collector metrics need to know about every source after a restart. */
+  async listSourceStates(): Promise<
+    { name: string; active: boolean; lastSuccessAt: Date | null }[]
+  > {
+    const { rows } = await this.db.query<{
+      name: string;
+      active: boolean;
+      last_success_at: Date | null;
+    }>(
+      `SELECT s.name, s.active,
+              (SELECT max(r.finished_at) FROM collection_runs r
+               WHERE r.source_id = s.id AND r.status = 'ok') AS last_success_at
+       FROM sources s`,
     );
-    return rows;
+    return rows.map(({ last_success_at: lastSuccessAt, ...row }) => ({ ...row, lastSuccessAt }));
   }
 
   /** Clears running_since of runs that started before `before` (dead runs). Returns the names. */

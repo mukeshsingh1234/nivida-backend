@@ -97,7 +97,9 @@ class FakeRepo {
   failures = new Map<number, number>();
 
   listSourceStates() {
-    return Promise.resolve(this.sources.map((s) => ({ name: s.name, active: s.active })));
+    return Promise.resolve(
+      this.sources.map((s) => ({ name: s.name, active: s.active, lastSuccessAt: null })),
+    );
   }
   releaseStaleRuns() {
     return Promise.resolve([] as string[]);
@@ -594,6 +596,17 @@ describe('CollectorService.tick and runs', () => {
     await service.tick();
     await service.idle();
     expect(plugin.calls).toBe(0);
+  });
+
+  it('starts the counters of a new source at 0, so the first failure counts as an increase', async () => {
+    const { service, metric } = setup();
+    await service.createSource(input);
+    for (const status of ['ok', 'failed', 'blocked', 'layout_changed']) {
+      expect(await metric('nivida_collector_runs_total')).toContain(
+        `{source="uktenders",status="${status}"} 0`,
+      );
+    }
+    expect(await metric('nivida_collector_source_paused')).toContain('source="uktenders"} 0');
   });
 
   it('admin pause and resume set nivida_collector_source_paused', async () => {

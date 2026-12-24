@@ -1,7 +1,8 @@
 export type SourceType = 'website' | 'api_json' | 'rss' | 'browser';
 
 /** Run status shown to admins and in nivida_collector_runs_total. */
-export type RunStatus = 'ok' | 'failed' | 'blocked' | 'layout_changed';
+export const RUN_STATUSES = ['ok', 'failed', 'blocked', 'layout_changed'] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
 
 /** What the response classifier saw (collector.md, Handling Bot Detection). */
 export type ResponseStatus =
