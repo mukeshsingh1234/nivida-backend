@@ -17,6 +17,7 @@ import { createMatcherModule } from './modules/matcher';
 import { createNotifierModule } from './modules/notifier';
 import { createProcessorModule } from './modules/processor';
 import { createApiDocument } from './openapi';
+import { CachedLlmClient } from './shared/ai/cache';
 import { ClaudeClient } from './shared/ai/claude.client';
 import { createOcrClient } from './shared/ai/ocr.client';
 import { createSmtpMailer } from './shared/email/mailer';
@@ -81,12 +82,16 @@ async function main(): Promise<void> {
     ...(env.OCR_URL ? { ocr: createOcrClient(env.OCR_URL, metrics) } : {}),
     ...(env.ANTHROPIC_API_KEY
       ? {
-          llm: new ClaudeClient({
-            apiKey: env.ANTHROPIC_API_KEY,
-            model: env.AI_MODEL,
-            usdToInr: env.AI_USD_TO_INR,
-            metrics,
-          }),
+          llm: new CachedLlmClient(
+            new ClaudeClient({
+              apiKey: env.ANTHROPIC_API_KEY,
+              model: env.AI_MODEL,
+              usdToInr: env.AI_USD_TO_INR,
+              metrics,
+            }),
+            db,
+            env.AI_MODEL,
+          ),
         }
       : {}),
   });

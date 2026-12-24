@@ -42,7 +42,7 @@ The modules talk through a queue in PostgreSQL. A failed job is tried again; aft
 | :---- | :---- |
 | accounts | Login with an email code, sessions, name and phone, email alert channels with a verification code |
 | collector | Sources managed by an admin, scheduler, website and JSON API plugins, change detection, rate limit per site, circuit breaker, daily purge |
-| processor | Saves tenders and their history, downloads documents, detects locked files, reads text, converts Kruti Dev, OCR for scanned pages, AI summary and fields, new versions when a tender changes, hourly closing of expired tenders |
+| processor | Saves tenders and their history, downloads documents, detects locked files, reads text, converts Kruti Dev, OCR for scanned pages, AI summary and fields with a cache of the answers, new versions when a tender changes, hourly closing of expired tenders |
 | matcher | Business profile, ranked recommendations with reasons, tender page, saved tenders, feedback and reset |
 | notifier | Email alerts for new and for changed tenders, with feedback and unsubscribe links; an alert is not sent twice |
 | admin | Failed jobs with replay, summary numbers |
@@ -55,7 +55,7 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 | :---- | :---- |
 | Lint, types, build | Pass |
 | Unit tests | 493 pass |
-| Integration tests on a real PostgreSQL | 152 pass |
+| Integration tests on a real PostgreSQL | 159 pass |
 | Web app against this backend | 20 browser tests pass |
 | Compiled server on an empty database | Migrations, login and business profile work; the server stops cleanly |
 
@@ -83,7 +83,7 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 - Matching with embeddings. Today words are compared, so a Hindi tender matches an English profile only through the AI's English keywords
 - A daily digest, a fallback channel
 - Finding the same tender on two portals ([duplicate-detection.md](duplicate-detection.md))
-- Cache of AI answers, LGD codes for places, fonts other than Kruti Dev
+- LGD codes for places, fonts other than Kruti Dev
 - Load test
 - Grants, auctions and private RFPs
 
