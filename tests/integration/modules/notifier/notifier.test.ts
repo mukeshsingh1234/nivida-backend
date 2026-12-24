@@ -93,7 +93,13 @@ beforeEach(async () => {
     registry: metrics.registry,
     mailer,
     accounts: accounts.service,
-    tenders: { findTenders: () => Promise.resolve(tender ? [tender] : []) },
+    tenders: {
+      findTenders: () => Promise.resolve(tender ? [tender] : []),
+      findChange: (_id, version) =>
+        Promise.resolve(
+          version > 1 ? { at: new Date(), change: `change of version ${version}` } : undefined,
+        ),
+    },
     matcher: { feedbackToken: ({ relevant }) => (relevant ? 'yes' : 'no') },
     webUrl: 'https://app.test',
     apiUrl: 'https://api.test',
@@ -152,6 +158,26 @@ describe('alerts', () => {
       { channel_type: 'email', status: 'sent', attempts: 1, last_error: null },
     ]);
     expect(await scrape()).toContain('nivida_alerts_sent_total{channel="email",outcome="sent"} 1');
+  });
+
+  it('sends one alert for each version that changed, besides the one for the new tender', async () => {
+    await alert();
+    for (const version_no of [2, 2, 3]) {
+      expect((await alert(1, { kind: 'amendment', reasons: [], version_no })).isOk()).toBe(true);
+    }
+    expect(mails.map(({ subject }) => subject)).toEqual([
+      'New tender: RCC road',
+      'Tender changed: RCC road',
+      'Tender changed: RCC road',
+    ]);
+    expect(mails[1]!.text).toContain('What changed: change of version 2');
+    expect(mails[2]!.text).toContain('What changed: change of version 3');
+  });
+
+  it('sends nothing about a version without a change, and refuses one without a number', async () => {
+    expect((await alert(1, { kind: 'amendment', version_no: 1 })).isOk()).toBe(true);
+    expect((await alert(1, { kind: 'amendment' }))._unsafeUnwrapErr().kind).toBe('permanent');
+    expect(mails).toHaveLength(0);
   });
 
   it.each([

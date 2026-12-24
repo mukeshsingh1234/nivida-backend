@@ -593,9 +593,9 @@ Every event uses the same envelope, so any consumer can check, de-duplicate and 
 | :---- | :---- | :---- | :---- |
 | tender.collected | collector | processor | source\_id, external\_id, raw fields, document URLs |
 | tender.created | processor | matcher | tender\_id, version\_no |
-| tender.amended | processor | matcher, notifier | tender\_id, version\_no, change list, AI note |
+| tender.amended | processor | matcher | tender\_id, version\_no |
 | profile.saved | matcher (REST API) | matcher (job) | user\_id; also sent when the user resets the learned preferences |
-| match.found | matcher | notifier | user\_id, tender\_id, score, reasons, kind (new / amendment) |
+| match.found | matcher | notifier | user\_id, tender\_id, reasons, kind (new / amendment); score for new; version\_no for amendment |
 | feedback.received | matcher (REST API) | matcher (job) | user\_id, tender\_id, signal, reason |
 | notification.failed | notifier | admin monitoring | notification\_id, channel, error |
 

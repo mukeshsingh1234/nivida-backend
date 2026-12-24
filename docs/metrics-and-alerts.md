@@ -84,7 +84,7 @@ Each module adds a few metrics that only make sense for it. They are created in 
 | notifier | nivida\_alerts\_sent\_total | counter; channel, outcome | Alerts handed to WhatsApp or email; outcome is sent or failed |
 | notifier | nivida\_alerts\_delivered\_total | counter; channel | Delivery confirmed by the provider webhook |
 | notifier | nivida\_alerts\_dead\_total | counter; channel | Alerts that gave up after all retries |
-| notifier | nivida\_alert\_delay\_seconds | histogram; channel | Tender published to alert sent. NFR-4 target is 30 minutes |
+| notifier | nivida\_alert\_delay\_seconds | histogram; channel | Tender published, or changed, to alert sent. NFR-4 target is 30 minutes |
 | notifier | nivida\_alert\_retries\_total | counter; channel | Retry attempts |
 | notifier | nivida\_unsubscribes\_total | counter; channel, via | Channels turned off; via is link, list\_header, whatsapp\_stop, spam\_complaint or settings |
 | notifier | nivida\_spam\_complaints\_total | counter; channel | Alerts the user reported as spam |

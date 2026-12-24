@@ -6,6 +6,8 @@ export type AlertMessage = {
   value: number | null;
   closingAt: Date | null;
   reasons: string[];
+  /** What changed, in an alert about a change; null for a new tender. */
+  change: string | null;
   tenderUrl: string;
   relevantUrl: string;
   notRelevantUrl: string;

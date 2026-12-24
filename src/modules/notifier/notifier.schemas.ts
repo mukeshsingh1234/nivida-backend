@@ -1,12 +1,19 @@
 import { z } from 'zod';
 
 /** Payload of match.found (architecture.md, Event Model). */
-export const matchFoundSchema = z.object({
+const matchFields = {
   user_id: z.number().int().positive(),
   tender_id: z.number().int().positive(),
   reasons: z.array(z.string()),
-  kind: z.enum(['new', 'amendment']),
-});
+};
+export const matchFoundSchema = z.discriminatedUnion('kind', [
+  z.object({ ...matchFields, kind: z.literal('new') }),
+  z.object({
+    ...matchFields,
+    kind: z.literal('amendment'),
+    version_no: z.number().int().positive(),
+  }),
+]);
 
 export const unsubscribeParamsSchema = z.object({ token: z.string().max(500) });
 

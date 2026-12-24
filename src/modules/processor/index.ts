@@ -15,7 +15,12 @@ import { createDocumentFetcher } from './stages/download-documents';
 import type { DocumentFetcherDeps } from './stages/download-documents';
 import { createTextExtractor } from './stages/extract-text';
 
-export type { ProcessorService, TenderDetail, TenderView } from './processor.service';
+export type {
+  ProcessorService,
+  TenderDetail,
+  TenderVersionChange,
+  TenderView,
+} from './processor.service';
 
 export type ProcessorModuleDeps = {
   queue: Queue;

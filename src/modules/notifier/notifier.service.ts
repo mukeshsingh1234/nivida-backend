@@ -9,7 +9,7 @@ import { err, ok } from '../../shared/utils/result';
 import type { Result } from '../../shared/utils/result';
 import type { AccountsService, AlertChannel as UserChannel } from '../accounts';
 import type { MatcherService } from '../matcher';
-import type { ProcessorService, TenderView } from '../processor';
+import type { ProcessorService, TenderVersionChange, TenderView } from '../processor';
 import type { AlertChannel, AlertMessage } from './channels/alert-channel';
 import type { NotifierMetrics } from './notifier.metrics';
 import type { NotifierRepository } from './notifier.repository';
@@ -20,7 +20,7 @@ export type NotifierServiceDeps = {
   repo: NotifierRepository;
   metrics: NotifierMetrics;
   accounts: Pick<AccountsService, 'listChannels' | 'findChannel' | 'unsubscribeChannel'>;
-  tenders: Pick<ProcessorService, 'findTenders'>;
+  tenders: Pick<ProcessorService, 'findTenders' | 'findChange'>;
   matcher: Pick<MatcherService, 'feedbackToken'>;
   channels: AlertChannel[];
   /** The web app and this API as users and mail clients reach them. */
@@ -31,6 +31,11 @@ export type NotifierServiceDeps = {
 };
 
 const DAY_MS = 86_400_000;
+
+/** What an alert is about: a new tender, or one version of a tender the user knows. */
+type AlertEvent =
+  | { kind: 'new'; reasons: string[] }
+  | { kind: 'amendment'; version: number; change: TenderVersionChange };
 
 /** o***@sharmabuilders.in and +91******3210: enough to recognise, not to reveal. */
 export function maskAddress(address: string): string {
@@ -54,10 +59,18 @@ export class NotifierService {
   async handleMatch(job: Pick<Job, 'payload' | 'attempt'>): Promise<Result<void, JobError>> {
     const parsed = matchFoundSchema.safeParse(job.payload);
     if (!parsed.success) return err(JobError.permanent('match.found is not valid'));
-    const { user_id: userId, tender_id: tenderId, reasons, kind } = parsed.data;
+    const { user_id: userId, tender_id: tenderId } = parsed.data;
 
     const [tender] = await this.deps.tenders.findTenders([tenderId]);
     if (!tender || !this.canStillBid(tender)) return ok(undefined);
+
+    let event: AlertEvent = { kind: 'new', reasons: parsed.data.reasons };
+    if (parsed.data.kind === 'amendment') {
+      const version = parsed.data.version_no;
+      const change = await this.deps.tenders.findChange(tenderId, version);
+      if (!change) return ok(undefined);
+      event = { kind: 'amendment', version, change };
+    }
 
     // Read now, not when the match was found: an unsubscribe also stops alerts that wait.
     const listed = await this.deps.accounts.listChannels(userId);
@@ -67,7 +80,7 @@ export class NotifierService {
     for (const channel of listed.value.filter(({ enabled }) => enabled)) {
       const plugin = this.deps.channels.find(({ type }) => type === channel.type);
       if (!plugin) continue;
-      const result = await this.sendOne(plugin, channel, tender, reasons, kind, job.attempt);
+      const result = await this.sendOne(plugin, channel, tender, event, job.attempt);
       if (result.isErr()) errors.push(result.error);
     }
     // While one channel can still be tried again, the job must be repeated.
@@ -83,19 +96,19 @@ export class NotifierService {
     plugin: AlertChannel,
     channel: UserChannel,
     tender: TenderView,
-    reasons: string[],
-    kind: 'new' | 'amendment',
+    event: AlertEvent,
     attempt: number,
   ): Promise<Result<void, JobError>> {
     const { repo, metrics } = this.deps;
     const label = { channel: channel.type };
-    const key = [channel.userId, tender.id, channel.type, kind].join(':');
+    const name = event.kind === 'new' ? 'new' : `amendment:${event.version}`;
+    const key = [channel.userId, tender.id, channel.type, name].join(':');
     const alert = await repo.take({
       userId: channel.userId,
       channelId: channel.id,
       channelType: channel.type,
       tenderId: tender.id,
-      kind,
+      kind: event.kind,
       idempotencyKey: createHash('sha256').update(key).digest('hex'),
     });
     const log = { notification_id: alert.id, channel: channel.type, tender_id: tender.id };
@@ -109,11 +122,12 @@ export class NotifierService {
     }
 
     if (attempt > 1) metrics.retries.inc(label);
-    const sent = await plugin.send(channel.address, this.message(channel, tender, reasons));
+    const sent = await plugin.send(channel.address, this.message(channel, tender, event));
     if (sent.outcome === 'sent') {
       await repo.finish(alert.id, 'sent');
       metrics.sent.inc({ ...label, outcome: 'sent' });
-      metrics.delay.observe(label, (this.now().getTime() - tender.openedAt.getTime()) / 1000);
+      const since = event.kind === 'new' ? tender.openedAt : event.change.at;
+      metrics.delay.observe(label, (this.now().getTime() - since.getTime()) / 1000);
       logger.info('alert sent', log);
       return ok(undefined);
     }
@@ -128,7 +142,7 @@ export class NotifierService {
     );
   }
 
-  private message(channel: UserChannel, tender: TenderView, reasons: string[]): AlertMessage {
+  private message(channel: UserChannel, tender: TenderView, event: AlertEvent): AlertMessage {
     const { webUrl, apiUrl, linkSecret, matcher } = this.deps;
     const feedbackUrl = (relevant: boolean) =>
       `${webUrl}/f/${matcher.feedbackToken({
@@ -143,7 +157,8 @@ export class NotifierService {
       department: tender.department,
       value: tender.value,
       closingAt: tender.closingAt,
-      reasons,
+      reasons: event.kind === 'new' ? event.reasons : [],
+      change: event.kind === 'new' ? null : event.change.change,
       tenderUrl: `${webUrl}/tenders/${tender.id}`,
       relevantUrl: feedbackUrl(true),
       notRelevantUrl: feedbackUrl(false),

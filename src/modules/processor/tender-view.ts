@@ -23,6 +23,9 @@ export type TenderView = {
   workDescription: string | null;
 };
 
+/** What a new version of a tender changed. */
+export type TenderVersionChange = { at: Date; change: string };
+
 /** Everything the tender page shows. */
 export type TenderDetail = Omit<TenderView, 'category' | 'keywords' | 'workDescription'> & {
   nitNumber: string | null;
@@ -38,7 +41,7 @@ export type TenderDetail = Omit<TenderView, 'category' | 'keywords' | 'workDescr
   lowConfidenceFields: string[];
   documents: { name: string; url: string; protection: ProtectionStatus }[];
   sources: { portal: string; url: string }[];
-  amendments: { at: Date; change: string }[];
+  amendments: TenderVersionChange[];
 };
 
 /** Below this the AI is not sure enough and the web app marks the field. */

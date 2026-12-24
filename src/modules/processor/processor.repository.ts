@@ -9,7 +9,7 @@ import type {
 } from './processor.types';
 import type { AiInput } from './stages/ai-prompt';
 import { documentName, fromAi, portalName } from './tender-view';
-import type { TenderDetail, TenderView } from './tender-view';
+import type { TenderDetail, TenderVersionChange, TenderView } from './tender-view';
 import { COLLECTED_EVENT } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
 
@@ -391,6 +391,26 @@ export class ProcessorRepository {
     }));
   }
 
+  /** What one version changed, in words; undefined when it has nothing to tell. */
+  async findChange(id: number, version: number): Promise<TenderVersionChange | undefined> {
+    return (await this.selectChanges('v.tender_id = $1 AND v.version_no = $2', [id, version]))[0];
+  }
+
+  /** Newest first. */
+  private async selectChanges(where: string, params: unknown[]): Promise<TenderVersionChange[]> {
+    const { rows } = await this.db.query<{ created_at: Date; change: string }>(
+      `SELECT created_at, change
+       FROM tender_versions v,
+         LATERAL (SELECT coalesce(v.ai_change_note, string_agg(c.value ->> 'text', '; ' ORDER BY n))
+                    AS change
+                  FROM jsonb_array_elements(v.changes_json) WITH ORDINALITY AS c(value, n)) AS note
+       WHERE ${where} AND version_no > 1 AND change IS NOT NULL
+       ORDER BY version_no DESC`,
+      params,
+    );
+    return rows.map((row) => ({ at: row.created_at, change: row.change }));
+  }
+
   async findDetail(id: number): Promise<TenderDetail | undefined> {
     const { rows } = await this.db.query<
       ViewRow & {
@@ -420,16 +440,6 @@ export class ProcessorRepository {
        ORDER BY first_seen_at`,
       [id],
     );
-    const amendments = await this.db.query<{ created_at: Date; change: string }>(
-      `SELECT created_at, change
-       FROM tender_versions v,
-         LATERAL (SELECT coalesce(v.ai_change_note, string_agg(c.value ->> 'text', '; ' ORDER BY n))
-                    AS change
-                  FROM jsonb_array_elements(v.changes_json) WITH ORDINALITY AS c(value, n)) AS note
-       WHERE tender_id = $1 AND version_no > 1 AND change IS NOT NULL
-       ORDER BY version_no DESC`,
-      [id],
-    );
     return {
       ...toView(row),
       ...fromAi(row.fields_json),
@@ -443,7 +453,7 @@ export class ProcessorRepository {
         protection: protection ?? 'failed',
       })),
       sources: sources.rows.map(({ url }) => ({ portal: portalName(url), url })),
-      amendments: amendments.rows.map((a) => ({ at: a.created_at, change: a.change })),
+      amendments: await this.selectChanges('v.tender_id = $1', [id]),
     };
   }
 

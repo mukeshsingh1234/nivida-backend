@@ -18,9 +18,9 @@ import type { TextExtractor } from './stages/extract-text';
 import { normalize } from './stages/normalize';
 import { InvalidTransition, nextStatus } from './tender-status';
 import type { TenderEvent, TenderStatus } from './tender-status';
-import type { TenderDetail, TenderView } from './tender-view';
+import type { TenderDetail, TenderVersionChange, TenderView } from './tender-view';
 
-export type { TenderDetail, TenderView } from './tender-view';
+export type { TenderDetail, TenderVersionChange, TenderView } from './tender-view';
 
 export type ProcessorServiceDeps = {
   db: Db;
@@ -190,6 +190,11 @@ export class ProcessorService {
   /** Public service: tenders one can still bid on, by id, after this id. */
   listOpenTenders(afterId: number, limit: number): Promise<TenderView[]> {
     return this.deps.repo.listOpenViews(afterId, limit);
+  }
+
+  /** Public service: what one version of a tender changed, for alerts. */
+  findChange(id: number, version: number): Promise<TenderVersionChange | undefined> {
+    return this.deps.repo.findChange(id, version);
   }
 
   /** Public service: everything the tender page shows. */

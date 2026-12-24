@@ -20,7 +20,10 @@ import { buildStats, scoreTender } from './scoring';
 export type { Answer, BusinessProfile, Match, ProfileInput, UserState } from './matcher.types';
 
 /** The parts of the processor's public service the matcher uses. */
-export type Tenders = Pick<ProcessorService, 'findTender' | 'findTenders' | 'listOpenTenders'>;
+export type Tenders = Pick<
+  ProcessorService,
+  'findTender' | 'findTenders' | 'findChange' | 'listOpenTenders'
+>;
 
 export type MatcherServiceDeps = {
   db: Db;
@@ -96,7 +99,10 @@ export class MatcherService {
     );
   }
 
-  /** Handles tender.created and tender.amended: one tender against every profile. */
+  /**
+   * Handles tender.created and tender.amended: one tender against every profile. A change is also
+   * told to the users who know the tender.
+   */
   async handleTender(job: Pick<Job, 'topic' | 'payload'>): Promise<Result<void, JobError>> {
     const tenderId = Number(job.payload.tender_id);
     if (!Number.isSafeInteger(tenderId)) return err(JobError.permanent('tender_id is not valid'));
@@ -105,6 +111,8 @@ export class MatcherService {
 
     const now = this.now();
     const open = tender.status === 'open' || tender.status === 'amended';
+    // Before matching, which removes the matches that no longer fit.
+    if (open && job.topic === 'tender.amended') await this.publishChange(job.payload, tenderId);
     let after = 0;
     let checked = 0;
     let found = 0;
@@ -144,6 +152,36 @@ export class MatcherService {
     this.deps.metrics.candidates.observe(checked);
     logger.info('tender matched', { tender_id: tenderId, profiles: checked, matches: found });
     return ok(undefined);
+  }
+
+  /**
+   * One match.found of kind amendment for each user to tell. Repeating the job publishes them
+   * again; the notifier sends one alert per user, channel and version.
+   */
+  private async publishChange(payload: Job['payload'], tenderId: number): Promise<void> {
+    const version = Number(payload.version_no);
+    if (!Number.isSafeInteger(version)) return;
+    const change = await this.deps.tenders.findChange(tenderId, version);
+    if (!change) return;
+    const userIds = await this.deps.repo.listUsersToTell(tenderId, change.at);
+    await withTransaction<void, never>(this.deps.db, async (tx) => {
+      for (const userId of userIds) {
+        await this.deps.queue.publish(
+          'match.found',
+          {
+            correlation_id: payload.correlation_id,
+            user_id: userId,
+            tender_id: tenderId,
+            reasons: [],
+            kind: 'amendment',
+            version_no: version,
+          },
+          tx,
+        );
+      }
+      return ok(undefined);
+    });
+    logger.info('tender change published', { tender_id: tenderId, users: userIds.length });
   }
 
   /**
