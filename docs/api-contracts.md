@@ -144,7 +144,7 @@ Errors
 ```
 GET /me/channels  200
 { "items": [ { "id": 31, "type": "email", "address": "owner@sharmabuilders.in",
-               "verified": true, "enabled": true } ] }
+               "verified": true, "enabled": true, "timing": "instant" } ] }
 
 POST /me/channels
 { "type": "whatsapp", "address": "+919876543210" }      type: email | whatsapp
@@ -160,10 +160,13 @@ POST /me/channels/32/verify   { "code": "551023" }
 DELETE /me/channels/32   204 No Content
 
 PATCH /me/channels/32   { "enabled": false }        turn alerts on this channel off or on
-200 OK -> { "id": 32, "type": "whatsapp", "verified": true, "enabled": false,
+                        { "timing": "daily" }       instant: at once | daily: one message at 08:00 IST
+200 OK -> { "id": 32, "type": "whatsapp", "verified": true, "enabled": false, "timing": "instant",
             "unsubscribed_at": "2026-12-21T16:30:00Z", "unsubscribed_via": "settings" }
 
 GET /me/channels also returns unsubscribed_at and unsubscribed_via (null while the channel is on).
+
+Send enabled, timing or both; a body with neither answers 422. A new channel has timing instant.
 
 Turning a channel off sets unsubscribed\_via = settings. Turning it off again keeps the first unsubscribed\_at and unsubscribed\_via. Turning it on clears both. Only a verified channel can be turned on; an unverified one answers 422 with the field message below. Another user's channel answers 404 NOT\_FOUND.
 

@@ -20,15 +20,16 @@ users, alert\_channels and the OTP codes table belong to this module. Other modu
 | Table | Migration | Notes |
 | :---- | :---- | :---- |
 | users, otp\_codes | 003-accounts.sql | |
-| alert\_channels | 004-alert-channels.sql, 011-channel-codes.sql (code\_hash, code\_expires\_at, code\_failed\_attempts) | Enums channel\_type (email, whatsapp) and unsubscribe\_via (link, list\_header, whatsapp\_stop, spam\_complaint, settings). unique (user\_id, type). Checks: unsubscribed\_at and unsubscribed\_via are set together or not at all; a channel can be enabled only when verified. Deleted with its user |
+| alert\_channels | 004-alert-channels.sql, 011-channel-codes.sql (code\_hash, code\_expires\_at, code\_failed\_attempts), 014-daily-digest.sql (timing) | Enums channel\_type (email, whatsapp) and unsubscribe\_via (link, list\_header, whatsapp\_stop, spam\_complaint, settings). unique (user\_id, type). Checks: unsubscribed\_at and unsubscribed\_via are set together or not at all; a channel can be enabled only when verified. Deleted with its user |
 
 ## Public Service (for other modules)
 
 | Function | What it does |
 | :---- | :---- |
 | unsubscribeChannel(channelId, via) | Sets enabled = false and records unsubscribed\_at (now, UTC) and unsubscribed\_via. Idempotent: a channel already unsubscribed keeps its first time and via. An unknown channel returns UNSUBSCRIBE\_LINK\_INVALID. Used by the notifier for /u/{token}, List-Unsubscribe, WhatsApp STOP and spam complaints, and by PATCH /me/channels/{id} with via = settings |
+| updateChannel(userId, channelId, { enabled, timing }) | PATCH /me/channels/{id}. Switches the channel through setChannelEnabled and saves the timing, instant or daily ([Daily digest](notifier.md#daily-digest)) |
 | listChannels(userId) | The user's channels with unsubscribed\_at and unsubscribed\_via (null while on) |
-| setChannelEnabled(userId, channelId, enabled) | PATCH /me/channels/{id}. Off goes through unsubscribeChannel(id, settings); on clears the unsubscribe state and needs a verified channel. Another user's channel is NOT\_FOUND |
+| setChannelEnabled(userId, channelId, enabled) | Off goes through unsubscribeChannel(id, settings); on clears the unsubscribe state and needs a verified channel. Another user's channel is NOT\_FOUND |
 
 | addChannel, verifyChannel, removeChannel | POST /me/channels, POST /me/channels/{id}/verify, DELETE /me/channels/{id}. The code is stored as a bcrypt hash, works for 10 minutes and stops after 5 wrong tries. Adding an unverified type again replaces the address and sends a new code |
 

@@ -78,12 +78,13 @@ describe('updateChannelSchema', () => {
     expect(updateChannelSchema.parse({ enabled })).toEqual({ enabled });
   });
 
-  it.each([[{}], [{ enabled: 'false' }], [{ enabled: 0 }], [{ enabled: null }]])(
-    'rejects %j',
-    (body) => {
-      expect(messages(updateChannelSchema.safeParse(body))).toEqual([
-        'enabled must be true or false.',
-      ]);
-    },
-  );
+  it('needs at least one field', () => {
+    expect(messages(updateChannelSchema.safeParse({}))).toEqual(['Send enabled, timing or both.']);
+  });
+
+  it.each([[{ enabled: 'false' }], [{ enabled: 0 }], [{ enabled: null }]])('rejects %j', (body) => {
+    expect(messages(updateChannelSchema.safeParse(body))).toEqual([
+      'enabled must be true or false.',
+    ]);
+  });
 });

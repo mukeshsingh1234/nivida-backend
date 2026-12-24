@@ -88,7 +88,7 @@ export const accountsEndpoints: Endpoint[] = [
   {
     method: 'patch',
     path: '/me/channels/{id}',
-    summary: 'Turn alerts on a channel on or off',
+    summary: 'Turn alerts on a channel on or off, or change their timing',
     auth: 'user',
     params: channelIdParamsSchema,
     body: updateChannelSchema.meta({ id: 'UpdateChannelInput' }),

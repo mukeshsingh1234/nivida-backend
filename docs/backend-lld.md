@@ -188,7 +188,7 @@ All routes are under /api/v1. Request bodies and queries are validated with zod 
 | POST /auth/logout | User | End session |
 | GET, PATCH /me | User | Name, phone, account settings |
 | GET, PUT /me/business_profile | User | Business paragraph, states, value range, opportunity types |
-| GET, POST, PATCH, DELETE /me/channels | User | Alert channels; POST sends a verification code; PATCH turns a channel on or off |
+| GET, POST, PATCH, DELETE /me/channels | User | Alert channels; POST sends a verification code; PATCH turns a channel on or off, or sets its timing |
 | POST /me/channels/{id}/verify | User | Confirm channel with the code |
 | GET /recommendations | User | Ranked matches with score, reasons and badges (amended, documents locked); saved=true lists saved tenders |
 | GET /tenders/{id} | User | Tender detail, AI fields, documents, version history |

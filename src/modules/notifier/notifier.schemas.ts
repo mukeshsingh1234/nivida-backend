@@ -15,6 +15,12 @@ export const matchFoundSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+/** Payload of digest.scheduled: the digest of one channel on one day (YYYY-MM-DD). */
+export const digestScheduledSchema = z.object({
+  channel_id: z.number().int().positive(),
+  day: z.iso.date(),
+});
+
 export const unsubscribeParamsSchema = z.object({ token: z.string().max(500) });
 
 /** From the web app { scope }, or List-Unsubscribe=One-Click from a mail client. */

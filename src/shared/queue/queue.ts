@@ -11,6 +11,7 @@ export const TOPICS = [
   'tender.amended',
   'profile.saved',
   'match.found',
+  'digest.scheduled',
   'feedback.received',
   'notification.failed',
 ] as const;

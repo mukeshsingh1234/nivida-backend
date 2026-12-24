@@ -5,6 +5,8 @@ import type { Db } from '../../database/db';
 import type { Mailer } from '../../shared/email/mailer';
 import type { Queue } from '../../shared/queue/queue';
 import { createEmailChannel } from './channels/email';
+import { createDigestTimer } from './digest-timer';
+import type { DigestTimer } from './digest-timer';
 import { createNotifierMetrics } from './notifier.metrics';
 import { NotifierRepository } from './notifier.repository';
 import { createNotifierRouter } from './notifier.router';
@@ -22,19 +24,26 @@ export type NotifierModuleDeps = {
   NotifierServiceDeps,
   'accounts' | 'tenders' | 'matcher' | 'webUrl' | 'apiUrl' | 'linkSecret' | 'now'
 >;
-export type NotifierModule = { router: Router; service: NotifierService };
+export type NotifierModule = {
+  router: Router;
+  service: NotifierService;
+  digests: DigestTimer;
+};
 
-/** Wires the notifier module and subscribes it to match.found. Call before queue.start(). */
+/** Wires the notifier module and subscribes it to match.found and digest.scheduled. Call before queue.start(). */
 export function createNotifierModule(
   db: Db,
   { queue, registry, mailer, ...deps }: NotifierModuleDeps,
 ): NotifierModule {
   const service = new NotifierService({
     ...deps,
+    db,
+    queue,
     repo: new NotifierRepository(db),
     metrics: createNotifierMetrics(registry),
     channels: [createEmailChannel(mailer)],
   });
   queue.subscribe('match.found', 'notifier', (job) => service.handleMatch(job));
-  return { router: createNotifierRouter(service), service };
+  queue.subscribe('digest.scheduled', 'notifier', (job) => service.handleDigest(job));
+  return { router: createNotifierRouter(service), service, digests: createDigestTimer(service) };
 }

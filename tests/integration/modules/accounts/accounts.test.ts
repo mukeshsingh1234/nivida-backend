@@ -369,6 +369,7 @@ describe('alert channels', () => {
           address: EMAIL,
           verified: true,
           enabled: true,
+          timing: 'instant',
           unsubscribed_at: null,
           unsubscribed_via: null,
         },
@@ -378,6 +379,7 @@ describe('alert channels', () => {
           address: '+919876543210',
           verified: false,
           enabled: false,
+          timing: 'instant',
           unsubscribed_at: null,
           unsubscribed_via: null,
         },
@@ -403,6 +405,7 @@ describe('alert channels', () => {
       type: 'whatsapp',
       verified: true,
       enabled: false,
+      timing: 'instant',
       unsubscribed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/),
       unsubscribed_via: 'settings',
     });
@@ -420,6 +423,40 @@ describe('alert channels', () => {
       .send({ enabled: true })
       .expect(200);
     expect(on.body).toMatchObject({ enabled: true, unsubscribed_at: null, unsubscribed_via: null });
+  });
+
+  it('changes when alerts come, alone or together with the switch', async () => {
+    const app = makeApp();
+    const { cookie, res: login } = await signIn(app);
+    const id = await addChannel(login.body.user.id as number);
+    const patch = (body: object) =>
+      request(app)
+        .patch(api(`/me/channels/${id}`))
+        .set('Cookie', cookie)
+        .send(body);
+    expect((await patch({ timing: 'daily' })).body).toMatchObject({
+      enabled: true,
+      timing: 'daily',
+    });
+    expect((await patch({ enabled: false, timing: 'instant' })).body).toMatchObject({
+      enabled: false,
+      timing: 'instant',
+    });
+    const list = await request(app).get(api('/me/channels')).set('Cookie', cookie).expect(200);
+    expect(list.body.items[0].timing).toBe('instant');
+    for (const [body, message] of [
+      [{}, 'Send enabled, timing or both.'],
+      [{ timing: 'weekly' }, 'timing must be instant or daily.'],
+    ] as const) {
+      const res = await patch(body);
+      expect([res.status, res.body.error.details[0].message]).toEqual([422, message]);
+    }
+    const other = await signIn(app, 'b@example.com');
+    await request(app)
+      .patch(api(`/me/channels/${id}`))
+      .set('Cookie', other.cookie)
+      .send({ timing: 'daily' })
+      .expect(404);
   });
 
   it('turning off twice keeps the first unsubscribe time', async () => {

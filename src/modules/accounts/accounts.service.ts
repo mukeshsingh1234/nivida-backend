@@ -18,7 +18,7 @@ import type { Result } from '../../shared/utils/result';
 import { signSessionToken } from '../../shared/utils/session-token';
 import type { AccountsMetrics } from './accounts.metrics';
 import type { AccountsRepository } from './accounts.repository';
-import type { AddChannelInput, UpdateMeInput } from './accounts.schemas';
+import type { AddChannelInput, UpdateChannelInput, UpdateMeInput } from './accounts.schemas';
 import type { AlertChannel, UnsubscribeVia, User } from './accounts.types';
 
 /** A code is valid for 10 minutes (api-contracts.md, expires_in = 600). */
@@ -240,8 +240,27 @@ export class AccountsService {
     return removed ? ok(undefined) : err(new NotFoundError());
   }
 
+  /** PATCH /me/channels/{id}. Another user's channel is NOT_FOUND. */
+  async updateChannel(
+    userId: number,
+    channelId: number,
+    { enabled, timing }: UpdateChannelInput,
+  ): Promise<Result<AlertChannel, AppError>> {
+    if (enabled !== undefined) {
+      const switched = await this.setChannelEnabled(userId, channelId, enabled);
+      if (switched.isErr() || timing === undefined) return switched;
+    }
+    const channel = await this.deps.repo.findUserChannel(userId, channelId);
+    if (!channel) return err(new NotFoundError());
+    if (timing === undefined || timing === channel.timing) return ok(channel);
+    const updated = await this.deps.repo.setTiming(channelId, timing);
+    if (!updated) return err(new NotFoundError());
+    logger.info('alert timing changed', { channel_id: channelId, timing });
+    return ok(updated);
+  }
+
   /**
-   * PATCH /me/channels/{id}. Off = unsubscribe with via 'settings'; on = clear the unsubscribe
+   * Off = unsubscribe with via 'settings'; on = clear the unsubscribe
    * state. Only a verified channel can be turned on. Another user's channel is NOT_FOUND.
    */
   async setChannelEnabled(

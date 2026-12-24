@@ -13,6 +13,7 @@ classDiagram
         +type: ChannelType
         +supports(channel) bool
         +send(message) SendResult
+        +sendDigest(digest) SendResult
     }
     class EmailChannel {
         SMTP / SES client
@@ -51,7 +52,16 @@ classDiagram
 * A mail server answer of 5xx is permanent. A failed login of our own to the mail server (EAUTH) is temporary: it says nothing about the user's address.
 * If the process stops while an email is being sent, nobody knows whether it arrived. The alert becomes dead instead of being sent twice; replaying the job sends it again.
 
-Not built yet: WhatsApp (needs a provider and approved templates), the fallback channel, disabling a channel after a permanent error, provider webhooks (so sent never becomes delivered) and the daily digest. The sections below describe the full design.
+Not built yet: WhatsApp (needs a provider and approved templates), the fallback channel, disabling a channel after a permanent error and provider webhooks (so sent never becomes delivered). The sections below describe the full design.
+
+## Daily digest
+
+A user chooses for each channel whether alerts come at once (timing = instant, the default) or together in one message a day (daily), in Settings or with PATCH /me/channels/{id}.
+
+* On a daily channel an alert becomes a notifications row with status waiting. A tender that closes before the next digest is sent at once, because it cannot wait.
+* The digest is due at 08:00 Indian time. A timer looks every 5 minutes and at start-up, so a digest is late but not lost when the server was off at 08:00. In one transaction it gives the waiting rows their digest\_on date and publishes one digest.scheduled job for each channel.
+* The job sends one message: the tender that closes first on top, at most 25 tenders, and the number of the others with a link to the dashboard. A tender that is new to the user appears once, as it is now; for a known tender all its changes are named. Tenders that closed meanwhile are left out. Nothing is sent when nothing is left, or when the channel was turned off.
+* Retries, dead letters and replay work as for a single alert. nivida\_alerts\_sent\_total counts a digest as one message. nivida\_alert\_delay\_seconds leaves digests out, because they are late on purpose.
 
 ## Unsubscribe
 
@@ -131,6 +141,7 @@ interface AlertChannel {
   type: ChannelType;                        // "email" | "whatsapp"
   supports(channel: AlertChannelPref): boolean;
   send(message: AlertMessage): Promise<SendResult>;
+  sendDigest(digest: DigestMessage): Promise<SendResult>;
 }
 
 interface SendResult {

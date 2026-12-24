@@ -50,7 +50,8 @@ const meBody = (user: User): MeBody => ({
   created_at: toIsoUtc(user.createdAt),
 });
 
-const unsubscribeFields = (channel: AlertChannel) => ({
+const settingsFields = (channel: AlertChannel) => ({
+  timing: channel.timing,
   unsubscribed_at: channel.unsubscribedAt ? toIsoUtc(channel.unsubscribedAt) : null,
   unsubscribed_via: channel.unsubscribedVia,
 });
@@ -62,7 +63,7 @@ const channelBody = (channel: AlertChannel): ChannelBody => ({
   address: channel.address,
   verified: channel.verified,
   enabled: channel.enabled,
-  ...unsubscribeFields(channel),
+  ...settingsFields(channel),
 });
 
 /** PATCH /me/channels/{id} response; it has no address (api-contracts.md, Alert channels). */
@@ -71,7 +72,7 @@ const channelStateBody = (channel: AlertChannel): ChannelState => ({
   type: channel.type,
   verified: channel.verified,
   enabled: channel.enabled,
-  ...unsubscribeFields(channel),
+  ...settingsFields(channel),
 });
 
 /** The signed-in user; requireAuth has run before every handler that calls this. */
@@ -208,8 +209,7 @@ export function createAccountsRouter({
     validate({ params: channelIdParamsSchema, body: updateChannelSchema }),
     async (req, res, next) => {
       const { id } = req.params as unknown as ChannelIdParams;
-      const { enabled } = req.body as UpdateChannelInput;
-      const result = await service.setChannelEnabled(userId(res), id, enabled);
+      const result = await service.updateChannel(userId(res), id, req.body as UpdateChannelInput);
       result.match((channel) => res.json(channelStateBody(channel)), next);
     },
   );

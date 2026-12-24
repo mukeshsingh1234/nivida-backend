@@ -57,10 +57,20 @@ export const channelIdParamsSchema = z.object({
     .positive('Channel id must be a positive whole number.'),
 });
 
-/** PATCH /me/channels/{id}: turn alerts on this channel off or on. */
-export const updateChannelSchema = z.object({
-  enabled: z.boolean({ error: 'enabled must be true or false.' }),
-});
+const alertTiming = z
+  .enum(['instant', 'daily'], { error: 'timing must be instant or daily.' })
+  .meta({ id: 'AlertTiming' });
+
+/** PATCH /me/channels/{id}: turn alerts on this channel off or on, or change when they come. */
+export const updateChannelSchema = z
+  .object({
+    enabled: z.boolean({ error: 'enabled must be true or false.' }).optional(),
+    timing: alertTiming.optional(),
+  })
+  .refine(({ enabled, timing }) => enabled !== undefined || timing !== undefined, {
+    path: ['enabled'],
+    message: 'Send enabled, timing or both.',
+  });
 
 /** POST /me/channels. The address is checked for the type that was chosen. */
 export const addChannelSchema = z.discriminatedUnion(
@@ -119,21 +129,22 @@ const channelState = {
   verified: z.boolean(),
   enabled: z.boolean(),
 };
-const unsubscribed = {
+const settings = {
+  timing: alertTiming,
   unsubscribed_at: nullableTime,
   unsubscribed_via: z
     .enum(['link', 'list_header', 'whatsapp_stop', 'spam_complaint', 'settings'])
     .nullable(),
 };
 export const channelSchema = z
-  .object({ ...channelState, address: z.string(), ...unsubscribed })
+  .object({ ...channelState, address: z.string(), ...settings })
   .meta({ id: 'Channel' });
 export const channelListSchema = z
   .object({ items: z.array(channelSchema) })
   .meta({ id: 'ChannelList' });
 export const channelAddedSchema = z.object(channelState).meta({ id: 'ChannelAdded' });
 export const channelStateSchema = z
-  .object({ ...channelState, ...unsubscribed })
+  .object({ ...channelState, ...settings })
   .meta({ id: 'ChannelState' });
 export const channelVerifiedSchema = z
   .object({ id: channelId, verified: z.boolean(), enabled: z.boolean() })

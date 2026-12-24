@@ -319,6 +319,7 @@ describe('alert channels', () => {
     address: '+919876543210',
     verified: true,
     enabled: true,
+    timing: 'instant',
     unsubscribedAt: null,
     unsubscribedVia: null,
     ...fields,
