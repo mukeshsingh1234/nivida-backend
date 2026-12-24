@@ -34,7 +34,7 @@ flowchart TD
 
 The LLM receives the important parts of the document (notice inviting tender, scope of work, eligibility, schedule, special conditions) and must answer in the fixed JSON schema described in [AI Extraction Model](../architecture.md#ai-extraction-model): identity, work and locations, money, eligibility, dates, submission, contact, a summary in simple English, and two open parts, notable\_points and other\_facts.
 
-The answer is validated against the schema; missing or invalid fields are left empty instead of guessed. Results are cached by document hash, so the same document is never sent to the AI twice.
+The answer is validated against the schema; missing or invalid fields are left empty instead of guessed. Answers are cached, so the same question is never paid for twice (see How the AI is used).
 
 After validation the processor does three more checks:
 
@@ -247,10 +247,11 @@ How the AI is used:
 * **What is kept.** A value that does not fit the schema becomes null, and dates are stored in UTC. A notable point is dropped when its quote is shorter than 12 characters or not in a document, or when it repeats the value, EMD or closing date. Its page is the page the quote was found on.
 * **tenders columns.** Value, EMD, district, state, published and closing date are filled only when the portal's list left them empty; district and state only when all sites agree.
 * **Once per tender.** A tender with a tender\_ai row is not sent again. When its listing or documents change while it is received, the row is deleted and the AI reads it again.
+* **Cache.** Every answer is kept in ai\_answers under the SHA-256 of the model, instructions, prompt and answer schema. The same question again, for example when a portal lists a tender under a new number or gives its documents new links, is answered from there at no cost. The key is the whole question and not only the document, because one notice can hold several tenders. A new model or new instructions ask again. Failures are not kept, and a cache that does not work only means that the AI is asked.
 * **Failures.** A refusal is permanent; bad JSON, a timeout and an unavailable provider are retried.
 * Text inside documents is not trusted: the prompt marks it as data, and the checks above apply to every answer.
 
-Not built yet in this stage: the cache by document hash across tenders, and LGD codes for locations.
+Not built yet in this stage: LGD codes for locations.
 
 After the AI stage the tender is opened (pipeline\_finished) and tender.created is published in the same transaction. A tender the AI has not read stays received and nobody sees it. At start-up, tenders that were read earlier but are still received are opened too.
 
