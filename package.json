@@ -22,6 +22,7 @@
     "test": "jest --selectProjects unit",
     "test:integration": "jest --selectProjects integration --runInBand",
     "test:e2e": "jest --selectProjects e2e --runInBand --passWithNoTests",
+    "test:load": "npm run build && node tests/load/run.mjs",
     "test:coverage": "jest --selectProjects unit integration --runInBand --coverage"
   },
   "dependencies": {

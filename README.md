@@ -146,6 +146,7 @@ Sign in locally: `POST /api/v1/auth/otp/request` with `{"email": "you@example.co
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm test` | Unit tests |
 | `npm run test:integration` | Integration tests on PostgreSQL in Testcontainers (needs Docker) |
+| `npm run test:load` | Load test: 1,000 tenders and 10,000 alerts, about 3 minutes (needs Docker) |
 | `npm run test:coverage` | Unit + integration with coverage (needs Docker) |
 
 To run the app itself in Docker as well: `docker compose --profile app up -d --build`.
@@ -167,7 +168,6 @@ The main flow is built: login, collection, documents, OCR, AI, recommendations, 
 * WhatsApp alerts
 * Matching with embeddings (pgvector), so a Hindi tender can match an English profile directly
 * The same tender found on two portals shown once ([duplicate detection](docs/duplicate-detection.md))
-* Load test
 
 ## How we work
 
