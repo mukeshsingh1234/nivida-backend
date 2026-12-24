@@ -168,7 +168,7 @@ The main flow is built: login, collection, documents, OCR, AI, recommendations, 
 * Matching with embeddings (pgvector), so a Hindi tender can match an English profile directly
 * A daily digest
 * The same tender found on two portals shown once ([duplicate detection](docs/duplicate-detection.md))
-* Load test and an OpenAPI document
+* Load test
 
 ## How we work
 

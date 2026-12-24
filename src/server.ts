@@ -16,6 +16,7 @@ import {
 import { createMatcherModule } from './modules/matcher';
 import { createNotifierModule } from './modules/notifier';
 import { createProcessorModule } from './modules/processor';
+import { createApiDocument } from './openapi';
 import { ClaudeClient } from './shared/ai/claude.client';
 import { createOcrClient } from './shared/ai/ocr.client';
 import { createSmtpMailer } from './shared/email/mailer';
@@ -136,6 +137,7 @@ async function main(): Promise<void> {
         notifier.router,
         admin.router,
       ],
+      apiDocument: createApiDocument(env.APP_VERSION),
     }),
   );
   const metricsHttp = createServer(createMetricsApp(metrics));

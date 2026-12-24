@@ -18,6 +18,8 @@ export type AppDeps = {
   checkDb: () => Promise<boolean>;
   /** Module routers mounted under /api/v1. Empty until the modules are built. */
   apiRouters?: Router[];
+  /** The OpenAPI document, served at /api/v1/docs/openapi.json. */
+  apiDocument?: object;
 };
 
 /** The public API app (port PORT). It does not listen; server.ts does. */
@@ -42,6 +44,8 @@ export function createApp(deps: AppDeps): Express {
   });
 
   const api = Router();
+  const { apiDocument } = deps;
+  if (apiDocument) api.get('/docs/openapi.json', (_req, res) => res.json(apiDocument));
   for (const router of deps.apiRouters ?? []) api.use(router);
   app.use(API_PREFIX, api);
 

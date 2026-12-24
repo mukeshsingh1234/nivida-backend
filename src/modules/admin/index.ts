@@ -6,6 +6,7 @@ import { createAdminRouter } from './admin.router';
 import { AdminService } from './admin.service';
 import type { AdminServiceDeps } from './admin.service';
 
+export { adminEndpoints } from './admin.openapi';
 export type AdminModuleDeps = Omit<AdminServiceDeps, 'jobs'> & { jwtSecret: string };
 
 /** Wires the admin pages that look across modules: failed jobs and the summary numbers. */

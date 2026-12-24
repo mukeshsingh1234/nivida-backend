@@ -11,6 +11,7 @@ import { createNotifierRouter } from './notifier.router';
 import { NotifierService } from './notifier.service';
 import type { NotifierServiceDeps } from './notifier.service';
 
+export { notifierEndpoints } from './notifier.openapi';
 export type { NotifierService } from './notifier.service';
 
 export type NotifierModuleDeps = {

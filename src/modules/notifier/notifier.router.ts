@@ -2,7 +2,12 @@ import { Router, urlencoded } from 'express';
 
 import { validate } from '../../shared/middleware/validate-request';
 import { unsubscribeParamsSchema, unsubscribeSchema } from './notifier.schemas';
-import type { UnsubscribeInput, UnsubscribeParams } from './notifier.schemas';
+import type {
+  UnsubscribeInfo,
+  UnsubscribeInput,
+  UnsubscribeParams,
+  UnsubscribeResult,
+} from './notifier.schemas';
 import type { NotifierService } from './notifier.service';
 
 const CHANNEL_NAMES = { email: 'email', whatsapp: 'WhatsApp number' } as const;
@@ -19,7 +24,7 @@ export function createNotifierRouter(service: NotifierService): Router {
         res.json({
           channel: { type: channel.type, address: maskedAddress },
           already_unsubscribed: !channel.enabled,
-        }),
+        } satisfies UnsubscribeInfo),
       next,
     );
   });
@@ -38,7 +43,7 @@ export function createNotifierRouter(service: NotifierService): Router {
         const where = input.scope === 'all' ? '' : ` on this ${CHANNEL_NAMES[channel.type]}`;
         res.json({
           message: `You won't get Nivida alerts${where} any more. You can turn them on again in Settings.`,
-        });
+        } satisfies UnsubscribeResult);
       }, next);
     },
   );

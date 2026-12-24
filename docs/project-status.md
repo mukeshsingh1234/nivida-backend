@@ -47,15 +47,15 @@ The modules talk through a queue in PostgreSQL. A failed job is tried again; aft
 | notifier | Email alerts for new and for changed tenders, with feedback and unsubscribe links; an alert is not sent twice |
 | admin | Failed jobs with replay, summary numbers |
 
-Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two provider webhooks.
+Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two provider webhooks. The OpenAPI document at /api/v1/docs/openapi.json is generated from the code.
 
 ## What was checked
 
 | Check | Result |
 | :---- | :---- |
 | Lint, types, build | Pass |
-| Unit tests | 458 pass |
-| Integration tests on a real PostgreSQL | 151 pass |
+| Unit tests | 493 pass |
+| Integration tests on a real PostgreSQL | 152 pass |
 | Web app against this backend | 20 browser tests pass |
 | Compiled server on an empty database | Migrations, login and business profile work; the server stops cleanly |
 
@@ -84,7 +84,7 @@ Every endpoint in [api-contracts.md](api-contracts.md) exists, except the two pr
 - A daily digest, a fallback channel
 - Finding the same tender on two portals ([duplicate-detection.md](duplicate-detection.md))
 - Cache of AI answers, LGD codes for places, fonts other than Kruti Dev
-- OpenAPI document, load test
+- Load test
 - Grants, auctions and private RFPs
 
 ## Run it

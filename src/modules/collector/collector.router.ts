@@ -11,8 +11,12 @@ import {
 } from './collector.schemas';
 import type {
   CreateSourceInput,
+  RunBody,
+  RunsPage,
   RunsQuery,
+  SourceBody,
   SourceIdParams,
+  SourceList,
   UpdateSourceInput,
 } from './collector.schemas';
 import type { CollectionRun, CollectorService, Source } from './collector.service';
@@ -20,7 +24,7 @@ import type { CollectionRun, CollectorService, Source } from './collector.servic
 const iso = (date: Date | null) => (date ? toIsoUtc(date) : null);
 
 /** One source as in api-contracts.md (Admin, Sources). */
-const sourceBody = (source: Source) => ({
+const sourceBody = (source: Source): SourceBody => ({
   id: source.id,
   name: source.name,
   type: source.type,
@@ -33,7 +37,7 @@ const sourceBody = (source: Source) => ({
   last_run: source.lastRun,
 });
 
-const runBody = (run: CollectionRun) => ({
+const runBody = (run: CollectionRun): RunBody => ({
   id: run.id,
   started_at: toIsoUtc(run.startedAt),
   finished_at: toIsoUtc(run.finishedAt),
@@ -53,7 +57,10 @@ export function createCollectorRouter({ service, jwtSecret }: CollectorRouterDep
 
   router.get('/admin/sources', ...admin, async (_req, res, next) => {
     const result = await service.listSources();
-    result.match((sources) => res.json({ items: sources.map(sourceBody) }), next);
+    result.match(
+      (sources) => res.json({ items: sources.map(sourceBody) } satisfies SourceList),
+      next,
+    );
   });
 
   router.post(
@@ -87,7 +94,8 @@ export function createCollectorRouter({ service, jwtSecret }: CollectorRouterDep
       const { limit, cursor } = req.query as unknown as RunsQuery;
       const result = await service.listRuns(id, limit, cursor);
       result.match(
-        ({ items, nextCursor }) => res.json({ items: items.map(runBody), next_cursor: nextCursor }),
+        ({ items, nextCursor }) =>
+          res.json({ items: items.map(runBody), next_cursor: nextCursor } satisfies RunsPage),
         next,
       );
     },

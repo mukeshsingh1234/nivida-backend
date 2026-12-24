@@ -25,3 +25,21 @@ export const unsubscribeSchema = z.object({
 
 export type UnsubscribeParams = z.infer<typeof unsubscribeParamsSchema>;
 export type UnsubscribeInput = z.infer<typeof unsubscribeSchema>;
+
+// Response bodies. The router's bodies are checked against these types.
+
+export const unsubscribeInfoSchema = z
+  .object({
+    channel: z.object({
+      type: z.enum(['email', 'whatsapp']),
+      address: z.string().describe('Masked: o***@sharmabuilders.in'),
+    }),
+    already_unsubscribed: z.boolean(),
+  })
+  .meta({ id: 'UnsubscribeInfo' });
+export const unsubscribeResultSchema = z
+  .object({ message: z.string() })
+  .meta({ id: 'UnsubscribeResult' });
+
+export type UnsubscribeInfo = z.infer<typeof unsubscribeInfoSchema>;
+export type UnsubscribeResult = z.infer<typeof unsubscribeResultSchema>;

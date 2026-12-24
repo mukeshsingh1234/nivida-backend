@@ -4,7 +4,13 @@ import { requireAdmin, requireAuth } from '../../shared/middleware/auth';
 import { validate } from '../../shared/middleware/validate-request';
 import { toIsoUtc } from '../../shared/utils/time';
 import { deadJobsQuerySchema, jobParamsSchema } from './admin.schemas';
-import type { DeadJobsQuery, JobParams } from './admin.schemas';
+import type {
+  AdminMetricsBody,
+  DeadJobsQuery,
+  FailedJobList,
+  JobParams,
+  ReplayResult,
+} from './admin.schemas';
 import type { AdminService } from './admin.service';
 
 /** /admin/dlq and /admin/metrics (api-contracts.md, Admin). */
@@ -29,7 +35,7 @@ export function createAdminRouter(service: AdminService, jwtSecret: string): Rou
               last_error: job.lastError,
               failed_at: toIsoUtc(job.failedAt),
             })),
-          }),
+          } satisfies FailedJobList),
         next,
       );
     },
@@ -42,7 +48,10 @@ export function createAdminRouter(service: AdminService, jwtSecret: string): Rou
     async (req, res, next) => {
       const { id } = req.params as unknown as JobParams;
       const result = await service.replay(id);
-      result.match(() => res.status(202).json({ id, status: 'pending' }), next);
+      result.match(
+        () => res.status(202).json({ id, status: 'pending' } satisfies ReplayResult),
+        next,
+      );
     },
   );
 
@@ -59,7 +68,7 @@ export function createAdminRouter(service: AdminService, jwtSecret: string): Rou
           sources_failing: m.sourcesFailing,
           // The cost is only a Prometheus counter so far, which does not know "today".
           ai_cost_today_rupees: null,
-        }),
+        } satisfies AdminMetricsBody),
       next,
     );
   });

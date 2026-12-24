@@ -1,6 +1,6 @@
 # Nivida - API Contracts
 
-This document lists every endpoint with its request, response, status codes and error messages, in the same order as the REST API section of [backend-lld.md](backend-lld.md#rest-api). The same contract is generated as an OpenAPI 3.1 file from the zod schemas and served with Swagger UI at /api/v1/docs, so the frontend and the tests use exactly what is written here.
+This document lists every endpoint with its request, response, status codes and error messages, in the same order as the REST API section of [backend-lld.md](backend-lld.md#rest-api). The same contract is generated as an OpenAPI 3.1 document from the zod schemas and served at GET /api/v1/docs/openapi.json (public). The frontend generates its TypeScript types from it. It leaves out /health and the webhooks. There is no Swagger UI; any OpenAPI viewer can open the document.
 
 ## Common rules
 

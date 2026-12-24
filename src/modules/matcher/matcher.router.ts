@@ -14,11 +14,18 @@ import {
   tenderParamsSchema,
 } from './matcher.schemas';
 import type {
+  BusinessProfileBody,
   BusinessProfileInput,
   FeedbackInput,
+  FeedbackLinkInfo,
   FeedbackLinkInput,
   FeedbackLinkParams,
+  FeedbackLinkResult,
+  FeedbackResult,
+  RecommendationBody,
+  RecommendationsPageBody,
   RecommendationsQuery,
+  TenderBody,
   TenderParams,
 } from './matcher.schemas';
 import type { BusinessProfile, MatcherService, Recommendation } from './matcher.service';
@@ -27,7 +34,7 @@ const iso = (date: Date | null) => (date ? toIsoUtc(date) : null);
 /** The signed-in user; requireAuth has run before every handler that calls this. */
 const userId = (res: Response): number => res.locals.user?.id ?? 0;
 
-const profileBody = (profile: BusinessProfile) => ({
+const profileBody = (profile: BusinessProfile): BusinessProfileBody => ({
   description: profile.description,
   states: profile.states,
   min_value: profile.minValue,
@@ -36,7 +43,7 @@ const profileBody = (profile: BusinessProfile) => ({
   updated_at: toIsoUtc(profile.updatedAt),
 });
 
-const recommendationBody = ({ tender, match, state }: Recommendation) => ({
+const recommendationBody = ({ tender, match, state }: Recommendation): RecommendationBody => ({
   tender_id: tender.id,
   title: tender.title,
   department: tender.department,
@@ -88,7 +95,10 @@ export function createMatcherRouter(deps: { service: MatcherService; jwtSecret: 
       const result = await service.listRecommendations(userId(res), query);
       result.match(
         ({ items, nextCursor }) =>
-          res.json({ items: items.map(recommendationBody), next_cursor: nextCursor }),
+          res.json({
+            items: items.map(recommendationBody),
+            next_cursor: nextCursor,
+          } satisfies RecommendationsPageBody),
         next,
       );
     },
@@ -127,7 +137,7 @@ export function createMatcherRouter(deps: { service: MatcherService; jwtSecret: 
             amendments: tender.amendments.map(({ at, change }) => ({ at: toIsoUtc(at), change })),
             saved: state.saved,
             feedback: state.feedback,
-          }),
+          } satisfies TenderBody),
         next,
       );
     },
@@ -166,7 +176,11 @@ export function createMatcherRouter(deps: { service: MatcherService; jwtSecret: 
       );
       result.match(
         ({ recordedAt }) =>
-          res.status(201).json({ tender_id, relevant, recorded_at: toIsoUtc(recordedAt) }),
+          res.status(201).json({
+            tender_id,
+            relevant,
+            recorded_at: toIsoUtc(recordedAt),
+          } satisfies FeedbackResult),
         next,
       );
     },
@@ -185,7 +199,11 @@ export function createMatcherRouter(deps: { service: MatcherService; jwtSecret: 
       const result = await service.readFeedbackLink(token);
       result.match(
         ({ claim, title }) =>
-          res.json({ tender_id: claim.tenderId, title, relevant: claim.relevant }),
+          res.json({
+            tender_id: claim.tenderId,
+            title,
+            relevant: claim.relevant,
+          } satisfies FeedbackLinkInfo),
         next,
       );
     },
@@ -205,7 +223,7 @@ export function createMatcherRouter(deps: { service: MatcherService; jwtSecret: 
               ? 'Thanks, you will see more tenders like this.'
               : 'Thanks, you will see fewer tenders like this.',
             tender_id: tenderId,
-          }),
+          } satisfies FeedbackLinkResult),
         next,
       );
     },
