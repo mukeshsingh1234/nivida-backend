@@ -61,7 +61,7 @@ router.post('/feedback', auth, validate(feedbackSchema), async (req, res, next) 
 ## 5. Validation
 
 - Every request body, query and path param is validated with a zod schema in the `validate` middleware. Services trust their input types.
-- Schemas live next to the router, in `<module>.schemas.ts`. The OpenAPI file is generated from them, so a schema change is an API change: update `api-contracts.md` in the same PR.
+- Schemas live next to the router, in `<module>.schemas.ts`. This holds for request and response schemas. The OpenAPI document is generated from them, so a schema change is an API change: update `api-contracts.md` in the same PR. A new endpoint is also added to `<module>.openapi.ts`; a test fails when it is missing.
 - Validate env vars in `config/env.ts` at start-up and fail fast.
 
 ## 6. Database

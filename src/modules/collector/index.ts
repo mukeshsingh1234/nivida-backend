@@ -15,6 +15,7 @@ import type { CollectorServiceDeps } from './collector.service';
 import type { CollectorPlugin } from './plugins/plugin';
 import { createPluginRegistry } from './plugins/registry';
 
+export { collectorEndpoints } from './collector.openapi';
 export type { CollectorService, Source } from './collector.service';
 export type { CollectorPlugin, FetchResult, RawTender } from './plugins/plugin';
 export { createApiJsonPlugin } from './plugins/api-json';

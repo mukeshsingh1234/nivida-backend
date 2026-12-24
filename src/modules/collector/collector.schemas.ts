@@ -58,3 +58,50 @@ export type CreateSourceInput = z.infer<typeof createSourceSchema>;
 export type UpdateSourceInput = z.infer<typeof updateSourceSchema>;
 export type SourceIdParams = z.infer<typeof sourceIdParamsSchema>;
 export type RunsQuery = z.infer<typeof runsQuerySchema>;
+
+// Response bodies. The router's bodies are checked against these types.
+
+const nullableTime = z.iso.datetime().nullable();
+const count = z.number().int();
+const runStatus = z.enum(['ok', 'failed', 'blocked', 'layout_changed']).meta({ id: 'RunStatus' });
+
+export const sourceSchema = z
+  .object({
+    id: count,
+    name: z.string(),
+    type: z.enum(['website', 'api_json', 'rss', 'browser']),
+    base_url: z.string(),
+    schedule: z.string().describe('5-field cron, UTC.'),
+    settings: z.record(z.string(), z.unknown()),
+    status: z.enum(['active', 'paused']),
+    next_run_at: nullableTime.describe('null while paused.'),
+    last_success_at: nullableTime,
+    last_run: z.object({ status: runStatus, found: count, new: count }).nullable(),
+  })
+  .meta({ id: 'Source' });
+export const sourceListSchema = z
+  .object({ items: z.array(sourceSchema) })
+  .meta({ id: 'SourceList' });
+
+export const runSchema = z
+  .object({
+    id: count,
+    started_at: z.iso.datetime(),
+    finished_at: z.iso.datetime(),
+    status: runStatus,
+    detail: z
+      .enum(['ok', 'rate_limited', 'js_required', 'blocked', 'captcha', 'layout_changed', 'error'])
+      .nullable(),
+    found: count,
+    new: count,
+    error: z.string().nullable(),
+  })
+  .meta({ id: 'Run' });
+export const runsPageSchema = z
+  .object({ items: z.array(runSchema), next_cursor: z.string().nullable() })
+  .meta({ id: 'RunsPage' });
+
+export type SourceBody = z.infer<typeof sourceSchema>;
+export type SourceList = z.infer<typeof sourceListSchema>;
+export type RunBody = z.infer<typeof runSchema>;
+export type RunsPage = z.infer<typeof runsPageSchema>;

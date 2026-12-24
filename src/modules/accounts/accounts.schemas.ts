@@ -80,3 +80,70 @@ export type AddChannelInput = z.infer<typeof addChannelSchema>;
 export type VerifyChannelInput = z.infer<typeof verifyChannelSchema>;
 export type ChannelIdParams = z.infer<typeof channelIdParamsSchema>;
 export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
+
+// Response bodies. The router's bodies are checked against these types.
+
+const role = z.enum(['user', 'admin']).meta({ id: 'UserRole' });
+const channelType = z.enum(['email', 'whatsapp']).meta({ id: 'ChannelType' });
+const nullableTime = z.iso.datetime().nullable();
+const channelId = z.number().int();
+
+export const otpRequestResultSchema = z
+  .object({ message: z.string(), expires_in: z.number().int().describe('Seconds.') })
+  .meta({ id: 'OtpRequestResult' });
+export const otpVerifyResultSchema = z
+  .object({
+    user: z.object({
+      id: z.number().int(),
+      email: z.string(),
+      name: z.string().nullable(),
+      role,
+    }),
+    is_new: z.boolean().describe('First sign-in: the app opens onboarding.'),
+  })
+  .meta({ id: 'OtpVerifyResult' });
+export const meSchema = z
+  .object({
+    id: z.number().int(),
+    email: z.string(),
+    name: z.string().nullable(),
+    phone: z.string().nullable(),
+    role,
+    created_at: z.iso.datetime(),
+  })
+  .meta({ id: 'Me' });
+
+const channelState = {
+  id: channelId,
+  type: channelType,
+  verified: z.boolean(),
+  enabled: z.boolean(),
+};
+const unsubscribed = {
+  unsubscribed_at: nullableTime,
+  unsubscribed_via: z
+    .enum(['link', 'list_header', 'whatsapp_stop', 'spam_complaint', 'settings'])
+    .nullable(),
+};
+export const channelSchema = z
+  .object({ ...channelState, address: z.string(), ...unsubscribed })
+  .meta({ id: 'Channel' });
+export const channelListSchema = z
+  .object({ items: z.array(channelSchema) })
+  .meta({ id: 'ChannelList' });
+export const channelAddedSchema = z.object(channelState).meta({ id: 'ChannelAdded' });
+export const channelStateSchema = z
+  .object({ ...channelState, ...unsubscribed })
+  .meta({ id: 'ChannelState' });
+export const channelVerifiedSchema = z
+  .object({ id: channelId, verified: z.boolean(), enabled: z.boolean() })
+  .meta({ id: 'ChannelVerified' });
+
+export type OtpRequestResult = z.infer<typeof otpRequestResultSchema>;
+export type OtpVerifyResult = z.infer<typeof otpVerifyResultSchema>;
+export type MeBody = z.infer<typeof meSchema>;
+export type ChannelBody = z.infer<typeof channelSchema>;
+export type ChannelList = z.infer<typeof channelListSchema>;
+export type ChannelAdded = z.infer<typeof channelAddedSchema>;
+export type ChannelState = z.infer<typeof channelStateSchema>;
+export type ChannelVerified = z.infer<typeof channelVerifiedSchema>;

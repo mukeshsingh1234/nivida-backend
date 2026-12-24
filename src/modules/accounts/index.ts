@@ -9,6 +9,7 @@ import { createAccountsRouter } from './accounts.router';
 import { AccountsService } from './accounts.service';
 import type { AccountsServiceDeps } from './accounts.service';
 
+export { accountsEndpoints } from './accounts.openapi';
 export type { AccountsService, AlertChannel, UnsubscribeVia, User } from './accounts.service';
 
 export type AccountsModuleDeps = {

@@ -17,9 +17,17 @@ import {
 } from './accounts.schemas';
 import type {
   AddChannelInput,
+  ChannelAdded,
+  ChannelBody,
   ChannelIdParams,
+  ChannelList,
+  ChannelState,
+  ChannelVerified,
+  MeBody,
   OtpRequestInput,
+  OtpRequestResult,
   OtpVerifyInput,
+  OtpVerifyResult,
   UpdateChannelInput,
   UpdateMeInput,
   VerifyChannelInput,
@@ -33,7 +41,7 @@ const OTP_SENT_MESSAGE = 'If this email can sign in, we have sent a 6-digit code
 /** nv_session: HttpOnly, Secure, SameSite=Lax, 7 days (api-contracts.md, Common rules). */
 const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'lax', path: '/' } as const;
 
-const meBody = (user: User) => ({
+const meBody = (user: User): MeBody => ({
   id: user.id,
   email: user.email,
   name: user.name,
@@ -48,7 +56,7 @@ const unsubscribeFields = (channel: AlertChannel) => ({
 });
 
 /** One item of GET /me/channels. */
-const channelBody = (channel: AlertChannel) => ({
+const channelBody = (channel: AlertChannel): ChannelBody => ({
   id: channel.id,
   type: channel.type,
   address: channel.address,
@@ -58,7 +66,7 @@ const channelBody = (channel: AlertChannel) => ({
 });
 
 /** PATCH /me/channels/{id} response; it has no address (api-contracts.md, Alert channels). */
-const channelStateBody = (channel: AlertChannel) => ({
+const channelStateBody = (channel: AlertChannel): ChannelState => ({
   id: channel.id,
   type: channel.type,
   verified: channel.verified,
@@ -105,7 +113,9 @@ export function createAccountsRouter({
       const result = await service.requestOtp(email);
       result.match(
         ({ expiresIn }) =>
-          res.status(202).json({ message: OTP_SENT_MESSAGE, expires_in: expiresIn }),
+          res
+            .status(202)
+            .json({ message: OTP_SENT_MESSAGE, expires_in: expiresIn } satisfies OtpRequestResult),
         next,
       );
     },
@@ -119,7 +129,7 @@ export function createAccountsRouter({
       res.status(200).json({
         user: { id: user.id, email: user.email, name: user.name, role: user.role },
         is_new: isNew,
-      });
+      } satisfies OtpVerifyResult);
     }, next);
   });
 
@@ -140,7 +150,10 @@ export function createAccountsRouter({
 
   router.get('/me/channels', auth, async (_req, res, next) => {
     const result = await service.listChannels(userId(res));
-    result.match((channels) => res.json({ items: channels.map(channelBody) }), next);
+    result.match(
+      (channels) => res.json({ items: channels.map(channelBody) } satisfies ChannelList),
+      next,
+    );
   });
 
   router.post(
@@ -156,7 +169,8 @@ export function createAccountsRouter({
     async (req, res, next) => {
       const result = await service.addChannel(userId(res), req.body as AddChannelInput);
       result.match(
-        ({ id, type, verified, enabled }) => res.status(201).json({ id, type, verified, enabled }),
+        ({ id, type, verified, enabled }) =>
+          res.status(201).json({ id, type, verified, enabled } satisfies ChannelAdded),
         next,
       );
     },
@@ -170,7 +184,10 @@ export function createAccountsRouter({
       const { id } = req.params as unknown as ChannelIdParams;
       const { code } = req.body as VerifyChannelInput;
       const result = await service.verifyChannel(userId(res), id, code);
-      result.match(({ verified, enabled }) => res.json({ id, verified, enabled }), next);
+      result.match(
+        ({ verified, enabled }) => res.json({ id, verified, enabled } satisfies ChannelVerified),
+        next,
+      );
     },
   );
 

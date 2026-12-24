@@ -9,6 +9,7 @@ import { createMatcherRouter } from './matcher.router';
 import { MatcherService } from './matcher.service';
 import type { MatcherServiceDeps } from './matcher.service';
 
+export { matcherEndpoints } from './matcher.openapi';
 export type { MatcherService } from './matcher.service';
 
 export type MatcherModuleDeps = {

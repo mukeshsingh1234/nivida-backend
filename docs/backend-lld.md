@@ -39,7 +39,7 @@ nivida-backend/
 │   │   ├── http/                     # site-limiter.ts (one request rate per portal), download.ts, retry-after.ts
 │   │   ├── middleware/               # auth, admin, error, rate-limit, validate-request, request-id, http-metrics
 │   │   ├── metrics/                  # metrics.ts: the generic metrics of metrics-and-alerts.md
-│   │   └── utils/                    # logger.ts (winston), errors.ts, result.ts (neverthrow)
+│   │   └── utils/                    # logger.ts (winston), errors.ts, result.ts (neverthrow), openapi.ts
 │   ├── modules/
 │   │   ├── collector/             # Collector
 │   │   │   ├── collector.router.ts      # admin source APIs
@@ -179,7 +179,7 @@ The other interfaces are in their module documents: [collector plugin](modules/c
 
 ## REST API
 
-All routes are under /api/v1. Request bodies and queries are validated with zod in the validate-request middleware, and the OpenAPI schema is generated from the same zod schemas so the frontend can generate its TypeScript types. Authentication uses a JWT in an HttpOnly, Secure, SameSite=Lax cookie set after email OTP, as in our existing projects. Lists use cursor pagination (limit up to 50). The full request and response for every endpoint, with status codes and error messages, is in [api-contracts.md](api-contracts.md).
+All routes are under /api/v1. Request bodies and queries are validated with zod in the validate-request middleware, and the OpenAPI document (GET /docs/openapi.json) is generated from the same zod schemas so the frontend can generate its TypeScript types. Each module lists its endpoints in `<module>.openapi.ts`; a unit test compares the list with the real routes, and the compiler checks the response bodies against the schemas. Authentication uses a JWT in an HttpOnly, Secure, SameSite=Lax cookie set after email OTP, as in our existing projects. Lists use cursor pagination (limit up to 50). The full request and response for every endpoint, with status codes and error messages, is in [api-contracts.md](api-contracts.md).
 
 | Method and path | Who | Purpose |
 | :---- | :---- | :---- |
@@ -203,6 +203,7 @@ All routes are under /api/v1. Request bodies and queries are validated with zod 
 | GET /admin/sources/{id}/runs | Admin | Collection runs and bot-detection status |
 | GET /admin/dlq, POST /admin/dlq/{id}/replay | Admin | Dead letter events and alerts; replay |
 | GET /admin/metrics | Admin | Queue lag, failure rates, AI cost, feedback rates |
+| GET /docs/openapi.json | Public | The OpenAPI 3.1 document of these endpoints |
 
 **Error format.** Every error returns {"error": {"code": "TENDER\_NOT\_FOUND", "message": "...", "request\_id": "..."}}. Services return neverthrow Result values with typed errors from shared/utils/errors.ts; routers pass errors to the error middleware, which maps them to HTTP codes: validation 422, not found 404, not allowed 403, conflict 409, rate limit 429, everything unexpected 500 (logged with the request ID, details never sent to the client).
 
