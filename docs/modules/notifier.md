@@ -1,10 +1,10 @@
 # Notifier Module
 
-Part of the [High Level Design](../architecture.md). Code: `src/modules/notifier/`. The notifier consumes match.found and tender.amended jobs and delivers alerts.
+Part of the [High Level Design](../architecture.md). Code: `src/modules/notifier/`. The notifier consumes match.found jobs and delivers alerts.
 
 ## Overview
 
-The notifier consumes match.found and tender.amended events and delivers alerts. Each channel is a plugin that implements the AlertChannel interface, so a new channel such as SMS or Telegram is one new class plus configuration.
+The notifier consumes match.found events, for new and for changed tenders, and delivers alerts. Each channel is a plugin that implements the AlertChannel interface, so a new channel such as SMS or Telegram is one new class plus configuration.
 
 ```mermaid
 classDiagram
@@ -45,12 +45,13 @@ classDiagram
 ## What is built now
 
 * match.found sends a new-tender email on every enabled email channel, with the match reasons, two signed feedback links and the unsubscribe link. /u/{token} works for the page and for the one-click header.
+* match.found with kind amendment sends a "Tender changed" email that says what changed, once per user, channel type and version (the version number is part of the idempotency key). The delay metric counts from the change, not from the first publication.
 * An alert is skipped when the tender is no longer open or its closing date has passed, and when the user turned the channel off while the alert waited.
 * Retries are those of the queue (30 seconds, 2 minutes, 10 minutes, 1 hour; 5 attempts), not a separate retry worker, so notifications has no next\_retry\_at. After the last attempt, or a permanent error, the job is dead and an admin can replay it from Failed jobs.
 * A mail server answer of 5xx is permanent. A failed login of our own to the mail server (EAUTH) is temporary: it says nothing about the user's address.
 * If the process stops while an email is being sent, nobody knows whether it arrived. The alert becomes dead instead of being sent twice; replaying the job sends it again.
 
-Not built yet: WhatsApp (needs a provider and approved templates), alerts about changes of a tender (tender.amended only updates the matches; the idempotency key will need the version number), the fallback channel, disabling a channel after a permanent error, provider webhooks (so sent never becomes delivered) and the daily digest. The sections below describe the full design.
+Not built yet: WhatsApp (needs a provider and approved templates), the fallback channel, disabling a channel after a permanent error, provider webhooks (so sent never becomes delivered) and the daily digest. The sections below describe the full design.
 
 ## Unsubscribe
 

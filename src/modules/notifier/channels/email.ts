@@ -28,9 +28,11 @@ export function renderEmail(message: AlertMessage) {
     message.closingAt && `Closes ${IST.format(message.closingAt)}`,
   ].filter((fact): fact is string => !!fact);
   const why = message.reasons.length > 0 ? `Why it fits: ${message.reasons.join(', ')}` : null;
+  const changed = message.change === null ? null : `What changed: ${message.change}`;
 
   const text = [
     message.title,
+    ...(changed ? ['', changed, ''] : []),
     ...facts,
     ...(why ? ['', why] : []),
     '',
@@ -47,6 +49,7 @@ export function renderEmail(message: AlertMessage) {
   const html = [
     '<div style="font-family:sans-serif;font-size:15px;line-height:22px;max-width:560px">',
     `<h1 style="font-size:20px;line-height:28px">${escapeHtml(message.title)}</h1>`,
+    changed ? `<p><strong>${escapeHtml(changed)}</strong></p>` : '',
     `<p>${facts.map(escapeHtml).join('<br>')}</p>`,
     why ? `<p>${escapeHtml(why)}</p>` : '',
     `<p>${link(message.tenderUrl, 'Open the tender')}</p>`,
@@ -58,7 +61,7 @@ export function renderEmail(message: AlertMessage) {
   // Titles can be very long, and a line break in a header is never wanted.
   const title = message.title.replace(/\s+/g, ' ').trim();
   return {
-    subject: `New tender: ${title.length > 100 ? `${title.slice(0, 99)}…` : title}`,
+    subject: `${changed ? 'Tender changed' : 'New tender'}: ${title.length > 100 ? `${title.slice(0, 99)}…` : title}`,
     text,
     html,
     // RFC 8058: Gmail and Yahoo show their own Unsubscribe button.

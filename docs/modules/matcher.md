@@ -14,8 +14,9 @@ No embedding model is chosen yet, so the matcher ranks with the score of Phase 2
 * **Hard filters:** states, value range, type, not closed. A tender whose state or value is not known passes and gets a lower rule fit.
 * **Threshold:** a tender with a score of 0.45 or more becomes a match (business\_profiles.match\_threshold).
 * **Jobs:** tender.created and tender.amended compare one tender with every profile and publish match.found for each new match. profile.saved and feedback.received rank all open tenders for one user and publish nothing, so saving a profile does not start a flood of alerts.
+* **Changed tenders:** tender.amended also publishes match.found with kind amendment and the version number for every user who saved the tender or matched it before the change, also when it no longer fits them. Users who marked it not relevant are left out. A user it fits only since the change gets the alert of a new tender. A version without a change in words (processor's findChange) is told to nobody.
 * **Feedback:** after 5 answers, the share of the tender's work terms that the user liked before adds up to 0.15, and the share of terms marked not relevant more often than relevant takes away up to 0.25. Answers do not lose weight with age yet.
-* **Tender page and saved tenders:** GET /tenders/{id} and PUT, DELETE /tenders/{id}/save are routes of the matcher, because they show and change what the user did with a tender. The tender itself comes from the processor's public service (findTender, findTenders, listOpenTenders).
+* **Tender page and saved tenders:** GET /tenders/{id} and PUT, DELETE /tenders/{id}/save are routes of the matcher, because they show and change what the user did with a tender. The tender itself comes from the processor's public service (findTender, findTenders, findChange, listOpenTenders).
 
 Not built yet: embeddings and the Rocchio update, the personal threshold, implicit signals (opened, ignored), filter suggestions, the LLM line that explains a match (reasons are facts from the tender instead).
 

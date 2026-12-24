@@ -86,7 +86,7 @@ An amendment (corrigendum) is a change to a tender after it is published: a new 
 
 5. Re-match: if the scope or value changed, the tender is embedded and matched again.
 
-6. Notify: tender.amended goes only to users who were sent, saved or matched this tender, not to everyone.
+6. Notify: only users who saved or matched this tender are told, not everyone (see [matcher](matcher.md#what-is-built-now)).
 
 7. Cancel: a cancellation notice moves the tender to Cancelled and interested users are told.
 
@@ -116,7 +116,7 @@ sequenceDiagram
 
 *A corrigendum for a tender we already have*
 
-The amendment alert only goes to users who were sent the tender, saved it, or matched it. Others never saw the tender, so a change note would not mean anything to them.
+The amendment alert only goes to users who saved the tender or matched it, and did not mark it not relevant. Others never saw the tender, so a change note would not mean anything to them.
 
 ## Tender State Machine
 

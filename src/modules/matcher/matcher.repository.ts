@@ -93,6 +93,25 @@ export class MatcherRepository {
     return rows[0]!.created;
   }
 
+  /**
+   * Users who matched the tender before it changed, or saved it, without those who marked it not
+   * relevant. Later matches are new to the user and get the alert of a new tender instead.
+   */
+  async listUsersToTell(tenderId: number, changedAt: Date): Promise<number[]> {
+    const { rows } = await this.db.query<{ user_id: string }>(
+      `SELECT user_id FROM (
+         SELECT user_id FROM matches WHERE tender_id = $1 AND created_at < $2
+         UNION
+         SELECT user_id FROM feedback WHERE tender_id = $1 AND signal = 'saved') AS known
+       WHERE NOT EXISTS (
+         SELECT 1 FROM feedback f
+         WHERE f.user_id = known.user_id AND f.tender_id = $1 AND f.signal = 'not_relevant')
+       ORDER BY user_id`,
+      [tenderId, changedAt],
+    );
+    return rows.map((row) => Number(row.user_id));
+  }
+
   async deleteMatches(tx: DbClient, tenderId: number, userIds: number[]): Promise<void> {
     await tx.query('DELETE FROM matches WHERE tender_id = $1 AND user_id = ANY ($2::bigint[])', [
       tenderId,

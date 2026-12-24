@@ -240,6 +240,54 @@ describe('matching and the feed', () => {
     expect(await scrape()).toContain('nivida_matches_total 1');
   });
 
+  it('tells a change to users who matched or saved the tender, and to nobody else', async () => {
+    const id = await addTender();
+    const laptops = { description: 'We sell laptops, printers and computers to schools here.' };
+    await db.query(
+      `INSERT INTO users (email) VALUES ('c@example.com'), ('d@example.com'), ('e@example.com')`,
+    );
+    await saveProfile(1); // matched
+    await call('put', `/tenders/${id}/save`, { user: 2 }).expect(204); // saved, has no profile
+    await saveProfile(3); // matched, but not relevant
+    await call('post', '/feedback', {
+      user: 3,
+      body: { tender_id: id, relevant: false },
+    }).expect(201);
+    await saveProfile(4, laptops); // never saw it
+    await idle();
+    await db.query(
+      `INSERT INTO tender_versions (tender_id, version_no, changes_json)
+       VALUES ($1, 2, '[{"field":"title","text":"title changed"}]')`,
+      [id],
+    );
+    await saveProfile(5); // matched only after the change
+    const change = { correlation_id: 'c', tender_id: id, version_no: 2 };
+    await queue.publish('tender.amended', change);
+    await idle();
+    expect(await matchJobs()).toEqual(
+      [1, 2].map((user_id) => ({ ...change, user_id, reasons: [], kind: 'amendment' })),
+    );
+  });
+
+  it('tells a user whose match ends with the change, and alerts a new match as new', async () => {
+    const id = await addTender({ state: 'GA' });
+    await saveProfile(1, { states: ['GA'] });
+    await saveProfile(2);
+    await db.query(`UPDATE tenders SET state = 'UK'`);
+    await db.query(
+      `INSERT INTO tender_versions (tender_id, version_no, changes_json)
+       VALUES ($1, 2, '[{"field":"title","text":"title changed"}]')`,
+      [id],
+    );
+    await queue.publish('tender.amended', { correlation_id: 'c', tender_id: id, version_no: 2 });
+    await idle();
+    expect(await matchJobs()).toEqual([
+      expect.objectContaining({ user_id: 1, kind: 'amendment', version_no: 2 }),
+      expect.objectContaining({ user_id: 2, kind: 'new' }),
+    ]);
+    expect(ids(await feed('', 1))).toEqual([]);
+  });
+
   it('pages through the feed without repeats and filters it', async () => {
     const all: number[] = [];
     for (let i = 0; i < 5; i += 1) all.push(await addTender({ value: 2_000_000 + i }));

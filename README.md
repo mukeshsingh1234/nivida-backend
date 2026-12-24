@@ -55,7 +55,7 @@ The modules talk through a queue stored in PostgreSQL. A data change and its que
 | Tenders | Versions and change notes for amendments; status from received to open, amended, closed |
 | Matching | Business profile, filters, ranked recommendations with reasons, saved tenders |
 | Feedback | Relevant / Not relevant with a reason, from the app or from the email; reset of learned preferences |
-| Alerts | Email with feedback and unsubscribe links (List-Unsubscribe header); alert channels with verification |
+| Alerts | Email for new and changed tenders, with feedback and unsubscribe links (List-Unsubscribe header); alert channels with verification |
 | Admin | Sources and runs, failed jobs with replay, summary numbers |
 | Operations | Prometheus metrics and alert rules, structured logs with request IDs, health check |
 
@@ -166,7 +166,7 @@ The main flow is built: login, collection, documents, OCR, AI, recommendations, 
 
 * WhatsApp alerts
 * Matching with embeddings (pgvector), so a Hindi tender can match an English profile directly
-* Alerts for changed tenders and a daily digest
+* A daily digest
 * The same tender found on two portals shown once ([duplicate detection](docs/duplicate-detection.md))
 * Load test and an OpenAPI document
 

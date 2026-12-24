@@ -16,6 +16,7 @@ const message: AlertMessage = {
   value: 24_000_000,
   closingAt: new Date('2027-01-05T09:30:00Z'),
   reasons: ['Road work', 'Dehradun'],
+  change: null,
   tenderUrl: 'https://app.test/tenders/7',
   relevantUrl: 'https://app.test/f/yes',
   notRelevantUrl: 'https://app.test/f/no',
@@ -40,6 +41,14 @@ describe('renderEmail', () => {
     ]) {
       expect(text).toContain(part);
     }
+  });
+
+  it('says what changed in an alert about a change', () => {
+    const { subject, text, html } = renderEmail({ ...message, change: 'title <i>changed</i>' });
+    expect(subject).toMatch(/^Tender changed: /);
+    expect(text).toContain('What changed: title <i>changed</i>');
+    expect(html).not.toContain('<i>');
+    expect(renderEmail(message).text).not.toContain('What changed');
   });
 
   it('escapes text from the portal in the HTML', () => {
