@@ -1,6 +1,7 @@
 export type ChannelType = 'email' | 'whatsapp';
 
-export type AlertMessage = {
+/** One tender in an alert or a digest. */
+export type TenderMessage = {
   title: string;
   department: string;
   value: number | null;
@@ -11,10 +12,24 @@ export type AlertMessage = {
   tenderUrl: string;
   relevantUrl: string;
   notRelevantUrl: string;
+};
+
+/** Every message can be stopped. */
+export type UnsubscribeLinks = {
   /** Page where the user stops alerts. */
   unsubscribeUrl: string;
   /** Target of the one-click List-Unsubscribe header. */
   oneClickUrl: string;
+};
+
+export type AlertMessage = TenderMessage & UnsubscribeLinks;
+
+/** All tenders of one day in one message. */
+export type DigestMessage = UnsubscribeLinks & {
+  tenders: TenderMessage[];
+  /** Tenders that did not fit in the message. */
+  more: number;
+  dashboardUrl: string;
 };
 
 export type SendResult =
@@ -24,4 +39,5 @@ export type SendResult =
 export interface AlertChannel {
   readonly type: ChannelType;
   send(address: string, message: AlertMessage): Promise<SendResult>;
+  sendDigest(address: string, digest: DigestMessage): Promise<SendResult>;
 }

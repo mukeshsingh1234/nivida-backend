@@ -330,6 +330,7 @@ erDiagram
         varchar address
         boolean verified
         boolean enabled
+        alert_timing timing
         timestamptz unsubscribed_at
         unsubscribe_via unsubscribed_via
     }
@@ -353,6 +354,7 @@ erDiagram
         bigint channel_id FK
         bigint tender_id FK
         notification_status status
+        date digest_on
         int attempts
         char idempotency_key
     }
@@ -419,8 +421,8 @@ erDiagram
 | business\_profiles | description (TEXT), match\_threshold (REAL, default 0.45), feedback\_stats (JSONB: answers, liked and disliked work terms), states (TEXT\[\]), min\_value, max\_value (NUMERIC, null \= no limit), types (opportunity\_type\[\]), created\_at, updated\_at; base\_embedding and embedding (VECTOR 1536, original and feedback-adjusted) are added with the embedding stage | PK id; FK user\_id, unique; HNSW index on embedding |
 | matches | score (REAL 0-1), reasons (TEXT\[\]), created\_at, updated\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id); index (user\_id, score) |
 | feedback | signal (relevant / not\_relevant / saved; opened and ignored are not built yet), reason (feedback\_reason, only with not\_relevant), channel (email / whatsapp / web), created\_at, updated\_at | PK id; FK user\_id, tender\_id; unique (user\_id, tender\_id, signal); at most one of relevant and not\_relevant per user and tender. Not linked to a match: matches are replaced when the profile changes, answers stay |
-| alert\_channels | type (channel\_type), address (VARCHAR), verified, enabled (BOOLEAN), unsubscribed\_at (TIMESTAMPTZ), unsubscribed\_via (link / list\_header / whatsapp\_stop / spam\_complaint / settings), code\_hash, code\_expires\_at, code\_failed\_attempts (until verified) | PK id; FK user\_id; unique (user\_id, type) |
-| notifications | channel\_type, kind (new / amendment), status (notification\_status), attempts (INT), last\_error (TEXT), idempotency\_key (CHAR 64\), sent\_at, created\_at, updated\_at (TIMESTAMPTZ) | PK id; FK user\_id, channel\_id (null once the channel is removed), tender\_id; unique idempotency\_key; index (updated\_at) |
+| alert\_channels | type (channel\_type), address (VARCHAR), verified, enabled (BOOLEAN), timing (instant / daily), unsubscribed\_at (TIMESTAMPTZ), unsubscribed\_via (link / list\_header / whatsapp\_stop / spam\_complaint / settings), code\_hash, code\_expires\_at, code\_failed\_attempts (until verified) | PK id; FK user\_id; unique (user\_id, type) |
+| notifications | channel\_type, kind (new / amendment), status (notification\_status), reasons (TEXT\[\]), version\_no (INT), digest\_on (DATE), attempts (INT), last\_error (TEXT), idempotency\_key (CHAR 64\), sent\_at, created\_at, updated\_at (TIMESTAMPTZ) | PK id; FK user\_id, channel\_id (null once the channel is removed), tender\_id; unique idempotency\_key; index (updated\_at), (status, updated\_at), (channel\_id, digest\_on) |
 | tender\_status\_history | from\_status, to\_status (tender\_status), event (VARCHAR), changed\_at | PK id; FK tender\_id |
 | queue\_jobs | topic (VARCHAR), payload (JSONB), status (pending / running / done / dead), attempts (INT), next\_run\_at (TIMESTAMPTZ), last\_error (TEXT), correlation\_id, created\_at | PK id; index (status, next\_run\_at); dead rows are the dead letter queue |
 
@@ -597,6 +599,7 @@ Every event uses the same envelope, so any consumer can check, de-duplicate and 
 | tender.amended | processor | matcher | tender\_id, version\_no |
 | profile.saved | matcher (REST API) | matcher (job) | user\_id; also sent when the user resets the learned preferences |
 | match.found | matcher | notifier | user\_id, tender\_id, reasons, kind (new / amendment); score for new; version\_no for amendment |
+| digest.scheduled | notifier | notifier | channel\_id, day (YYYY-MM-DD) |
 | feedback.received | matcher (REST API) | matcher (job) | user\_id, tender\_id, signal, reason |
 | notification.failed | notifier | admin monitoring | notification\_id, channel, error |
 

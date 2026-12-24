@@ -1,6 +1,6 @@
 import type { Db, DbClient } from '../../database/db';
 import type { UserRole } from '../../types/session';
-import type { AlertChannel, OtpRecord, UnsubscribeVia, User } from './accounts.types';
+import type { AlertChannel, AlertTiming, OtpRecord, UnsubscribeVia, User } from './accounts.types';
 
 type Executor = Db | DbClient;
 
@@ -20,13 +20,14 @@ type ChannelRow = {
   address: string;
   verified: boolean;
   enabled: boolean;
+  timing: AlertTiming;
   unsubscribed_at: Date | null;
   unsubscribed_via: UnsubscribeVia | null;
 };
 
 const USER_COLUMNS = 'id, email, name, phone, role, created_at';
 const CHANNEL_COLUMNS =
-  'id, user_id, type, address, verified, enabled, unsubscribed_at, unsubscribed_via';
+  'id, user_id, type, address, verified, enabled, timing, unsubscribed_at, unsubscribed_via';
 const UNIQUE_VIOLATION = '23505';
 
 function toUser(row: UserRow): User {
@@ -48,6 +49,7 @@ function toChannel(row: ChannelRow): AlertChannel {
     address: row.address,
     verified: row.verified,
     enabled: row.enabled,
+    timing: row.timing,
     unsubscribedAt: row.unsubscribed_at,
     unsubscribedVia: row.unsubscribed_via,
   };
@@ -304,6 +306,15 @@ export class AccountsRepository {
        WHERE id = $1
        RETURNING ${CHANNEL_COLUMNS}`,
       [channelId, via, at],
+    );
+    return rows[0] ? toChannel(rows[0]) : undefined;
+  }
+
+  async setTiming(channelId: number, timing: AlertTiming): Promise<AlertChannel | undefined> {
+    const { rows } = await this.db.query<ChannelRow>(
+      `UPDATE alert_channels SET timing = $2, updated_at = now() WHERE id = $1
+       RETURNING ${CHANNEL_COLUMNS}`,
+      [channelId, timing],
     );
     return rows[0] ? toChannel(rows[0]) : undefined;
   }

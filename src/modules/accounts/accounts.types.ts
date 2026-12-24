@@ -19,6 +19,9 @@ export type OtpRecord = {
 
 export type ChannelType = 'email' | 'whatsapp';
 
+/** When alerts are sent: at once, or together in one email a day. */
+export type AlertTiming = 'instant' | 'daily';
+
 /** How a channel was turned off (alert_channels.unsubscribed_via, notifier.md Unsubscribe). */
 export type UnsubscribeVia =
   'link' | 'list_header' | 'whatsapp_stop' | 'spam_complaint' | 'settings';
@@ -30,6 +33,7 @@ export type AlertChannel = {
   address: string;
   verified: boolean;
   enabled: boolean;
+  timing: AlertTiming;
   /** Null while the channel is on. */
   unsubscribedAt: Date | null;
   unsubscribedVia: UnsubscribeVia | null;
