@@ -15,6 +15,7 @@ import type { CollectorMetrics } from './collector.metrics';
 import type { CollectorRepository } from './collector.repository';
 import { nextRunAt } from './collector.schedule';
 import type { CreateSourceInput } from './collector.schemas';
+import { RUN_STATUSES } from './collector.types';
 import type {
   CollectionRun,
   DueSource,
@@ -136,6 +137,7 @@ export class CollectorService {
       nextRunAt(input.schedule, this.now()),
     );
     if (created === 'name_taken') return err(new ConflictError('SOURCE_NAME_TAKEN'));
+    this.startMetrics(created.name, true);
     logger.info('source created', { source: created.name, type: created.type });
     return ok(created);
   }
@@ -182,11 +184,21 @@ export class CollectorService {
     return ok({ items, nextCursor });
   }
 
-  /** Sets nivida_collector_source_paused for every source; call once at start-up. */
+  /** Metrics are empty after a restart: fills in what the alert rules need. Call at start-up. */
   async initMetrics(): Promise<void> {
-    for (const { name, active } of await this.deps.repo.listSourceStates()) {
-      this.deps.metrics.sourcePaused.set({ source: name }, active ? 0 : 1);
+    for (const { name, active, lastSuccessAt } of await this.deps.repo.listSourceStates()) {
+      this.startMetrics(name, active);
+      if (lastSuccessAt) {
+        this.deps.metrics.lastSuccess.set({ source: name }, lastSuccessAt.getTime() / 1000);
+      }
     }
+  }
+
+  /** Counters start at 0: Prometheus does not see the first increase of one that starts at 1. */
+  private startMetrics(source: string, active: boolean): void {
+    const { runs, sourcePaused } = this.deps.metrics;
+    for (const status of RUN_STATUSES) runs.inc({ source, status }, 0);
+    sourcePaused.set({ source }, active ? 0 : 1);
   }
 
   /**

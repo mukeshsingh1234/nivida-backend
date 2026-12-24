@@ -1,5 +1,5 @@
 # Alert rules of docs/metrics-and-alerts.md (Alert rules). Tested by ../tests/nivida.test.yml.
-# The other rules of that table are added here with the monitoring setup.
+# SpamComplaints is missing: its metrics come with the email provider's webhook.
 groups:
   - name: collector
     rules:
@@ -15,3 +15,169 @@ groups:
           runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SourcePaused.md
         annotations:
           summary: 'Source {{ $labels.source }} is paused after failed runs; no new tenders from it'
+      - alert: SourceBlocked
+        expr: >-
+          increase(nivida_collector_runs_total{status="blocked"}[1h]) >= 3
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SourceBlocked.md
+        annotations:
+          summary: '{{ $labels.source }} refused the collector 3 times in the last hour'
+      - alert: SourceStale
+        expr: >-
+          time() - nivida_collector_last_success_timestamp_seconds > 21600 and nivida_collector_source_paused == 0
+        for: 10m
+        labels:
+          severity: critical
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SourceStale.md
+        annotations:
+          summary: 'No good run of {{ $labels.source }} for more than 6 hours'
+      - alert: LayoutChanged
+        expr: >-
+          increase(nivida_collector_runs_total{status="layout_changed"}[30m]) > 0
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/LayoutChanged.md
+        annotations:
+          summary: 'The page of {{ $labels.source }} changed; the collector cannot read it'
+  - name: service
+    rules:
+      - alert: AppDown
+        expr: >-
+          up{job=~"nivida-.*"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AppDown.md
+        annotations:
+          summary: '{{ $labels.job }} does not answer Prometheus'
+      - alert: HighErrorRate
+        expr: >-
+          sum(rate(nivida_http_requests_total{status_class="5xx"}[5m])) / sum(rate(nivida_http_requests_total[5m])) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/HighErrorRate.md
+        annotations:
+          summary: 'More than 2% of the API requests end in a server error'
+      - alert: SlowAPI
+        expr: >-
+          histogram_quantile(0.95, sum by (le) (rate(nivida_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SlowAPI.md
+        annotations:
+          summary: 'The slowest 5% of the API requests take more than 1 second'
+      - alert: DBPoolExhausted
+        expr: >-
+          nivida_db_pool_connections{state="waiting"} > 0
+        for: 5m
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/DBPoolExhausted.md
+        annotations:
+          summary: 'Queries wait for a free database connection'
+      - alert: EventLoopLag
+        expr: >-
+          max(nodejs_eventloop_lag_seconds) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/EventLoopLag.md
+        annotations:
+          summary: 'Something blocks the Node.js event loop'
+      - alert: HighMemory
+        expr: >-
+          process_resident_memory_bytes > 1.5e9
+        for: 15m
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/HighMemory.md
+        annotations:
+          summary: 'The process uses more than 1.5 GB of memory'
+      - alert: LoginFailures
+        expr: >-
+          sum(rate(nivida_logins_total{outcome=~"invalid|locked"}[10m])) > 1
+        for: 10m
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/LoginFailures.md
+        annotations:
+          summary: 'More than one failed login a second: someone may be guessing codes'
+  - name: queue
+    rules:
+      - alert: QueueBacklog
+        expr: >-
+          sum(nivida_queue_jobs_pending) > 2000
+        for: 15m
+        labels:
+          severity: critical
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/QueueBacklog.md
+        annotations:
+          summary: 'More than 2000 jobs wait in the queue'
+      - alert: OldJobWaiting
+        expr: >-
+          max(nivida_queue_oldest_pending_age_seconds) > 900
+        for: 5m
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/OldJobWaiting.md
+        annotations:
+          summary: 'A job has been waiting for more than 15 minutes'
+      - alert: DeadJobs
+        expr: >-
+          increase(nivida_queue_jobs_processed_total{outcome="dead"}[1h]) > 10
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/DeadJobs.md
+        annotations:
+          summary: 'More than 10 {{ $labels.topic }} jobs failed for good in the last hour'
+  - name: ai
+    rules:
+      - alert: AIErrors
+        expr: >-
+          sum(rate(nivida_ai_extraction_failures_total[15m])) / sum(rate(nivida_processor_tenders_total[15m])) > 0.20
+        for: 15m
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AIErrors.md
+        annotations:
+          summary: 'The AI fails for more than 20% of the tenders'
+      - alert: AIBudget
+        expr: >-
+          increase(nivida_ai_cost_rupees_total[24h]) > 0.8 * 500
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AIBudget.md
+        annotations:
+          summary: 'The AI cost more than 80% of the daily budget in the last 24 hours'
+  - name: alerts
+    rules:
+      - alert: AlertFailureRate
+        expr: >-
+          sum(rate(nivida_alerts_sent_total{outcome="failed"}[1h])) / sum(rate(nivida_alerts_sent_total[1h])) > 0.10
+        for: 15m
+        labels:
+          severity: critical
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AlertFailureRate.md
+        annotations:
+          summary: 'More than 10% of the alerts to users fail'
+      - alert: AlertTooLate
+        expr: >-
+          histogram_quantile(0.95, sum by (le) (rate(nivida_alert_delay_seconds_bucket[1h]))) > 1800
+        for: 30m
+        labels:
+          severity: warning
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AlertTooLate.md
+        annotations:
+          summary: 'The slowest 5% of the alerts reach users after more than 30 minutes'
+      - alert: RelevantRateDrop
+        expr: >-
+          nivida_feedback_relevant_ratio < 0.4
+        for: 1d
+        labels:
+          severity: info
+          runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/RelevantRateDrop.md
+        annotations:
+          summary: 'Users marked less than 40% of the tenders relevant in the last 7 days'

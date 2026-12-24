@@ -50,8 +50,11 @@ function plugin(result: FetchResult | (() => Promise<FetchResult>)) {
   return p satisfies CollectorPlugin;
 }
 
-function makeCollector(plugins: CollectorPlugin[], now = NOW) {
-  const metrics = createMetrics({ version: 't', commit: 't' });
+function makeCollector(
+  plugins: CollectorPlugin[],
+  now = NOW,
+  metrics = createMetrics({ version: 't', commit: 't' }),
+) {
   return createCollectorModule(db, {
     jwtSecret: 'integration-test-secret-at-least-32-chars',
     queue: new DbQueue(db, metrics, { pollIntervalMs: 1000, concurrency: 1 }),
@@ -252,6 +255,28 @@ describe('collector scheduler on PostgreSQL', () => {
     release();
     await collector.service.idle();
     expect(await sourceRow(id)).toMatchObject({ active: false, next_run_at: null });
+  });
+
+  it('knows the last good run and the paused flag again after a restart', async () => {
+    await addDueSource('gem');
+    await addDueSource('cppp');
+    await db.query(
+      `INSERT INTO collection_runs (source_id, started_at, finished_at, status)
+       VALUES (1, $1, $1, 'ok'), (1, $2, $2, 'failed')`,
+      [new Date('2026-12-22T09:00:00Z'), new Date('2026-12-22T09:30:00Z')],
+    );
+    await db.query(`UPDATE sources SET active = false WHERE name = 'cppp'`);
+
+    const metrics = createMetrics({ version: 't', commit: 't' });
+    await makeCollector([], NOW, metrics).service.initMetrics();
+    const text = await metrics.registry.metrics();
+    expect(text).toContain(
+      `nivida_collector_last_success_timestamp_seconds{source="gem"} ${Date.parse('2026-12-22T09:00:00Z') / 1000}`,
+    );
+    expect(text).not.toContain('last_success_timestamp_seconds{source="cppp"}');
+    expect(text).toContain('nivida_collector_source_paused{source="gem"} 0');
+    expect(text).toContain('nivida_collector_source_paused{source="cppp"} 1');
+    expect(text).toContain('nivida_collector_runs_total{source="gem",status="layout_changed"} 0');
   });
 
   describe('circuit breaker test run', () => {

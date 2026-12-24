@@ -41,3 +41,469 @@ tests:
       - eval_time: 2h
         alertname: SourcePaused
         exp_alerts: []
+  - name: AppDown fires
+    interval: 1m
+    input_series:
+      - series: 'up{job="nivida-api"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels:
+              job: nivida-api
+              severity: critical
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AppDown.md
+            exp_annotations:
+              summary: 'nivida-api does not answer Prometheus'
+  - name: AppDown stays quiet
+    interval: 1m
+    input_series:
+      - series: 'up{job="nivida-api"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AppDown
+        exp_alerts: []
+  - name: HighErrorRate fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_http_requests_total{status_class="2xx"}'
+        values: '0+90x30'
+      - series: 'nivida_http_requests_total{status_class="5xx"}'
+        values: '0+10x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/HighErrorRate.md
+            exp_annotations:
+              summary: 'More than 2% of the API requests end in a server error'
+  - name: HighErrorRate stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_http_requests_total{status_class="2xx"}'
+        values: '0+99x30'
+      - series: 'nivida_http_requests_total{status_class="5xx"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: HighErrorRate
+        exp_alerts: []
+  - name: SlowAPI fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_http_request_duration_seconds_bucket{le="1"}'
+        values: '0+50x40'
+      - series: 'nivida_http_request_duration_seconds_bucket{le="2.5"}'
+        values: '0+100x40'
+      - series: 'nivida_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: '0+100x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SlowAPI
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SlowAPI.md
+            exp_annotations:
+              summary: 'The slowest 5% of the API requests take more than 1 second'
+  - name: SlowAPI stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_http_request_duration_seconds_bucket{le="1"}'
+        values: '0+99x40'
+      - series: 'nivida_http_request_duration_seconds_bucket{le="2.5"}'
+        values: '0+100x40'
+      - series: 'nivida_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: '0+100x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SlowAPI
+        exp_alerts: []
+  - name: DBPoolExhausted fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_db_pool_connections{state="waiting"}'
+        values: '3x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DBPoolExhausted
+        exp_alerts:
+          - exp_labels:
+              state: waiting
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/DBPoolExhausted.md
+            exp_annotations:
+              summary: 'Queries wait for a free database connection'
+  - name: DBPoolExhausted stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_db_pool_connections{state="waiting"}'
+        values: '0x30'
+      - series: 'nivida_db_pool_connections{state="used"}'
+        values: '9x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DBPoolExhausted
+        exp_alerts: []
+  - name: EventLoopLag fires
+    interval: 1m
+    input_series:
+      - series: 'nodejs_eventloop_lag_seconds'
+        values: '0.8x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EventLoopLag
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/EventLoopLag.md
+            exp_annotations:
+              summary: 'Something blocks the Node.js event loop'
+  - name: EventLoopLag stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nodejs_eventloop_lag_seconds'
+        values: '0.01x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: EventLoopLag
+        exp_alerts: []
+  - name: HighMemory fires
+    interval: 1m
+    input_series:
+      - series: 'process_resident_memory_bytes{job="nivida-api"}'
+        values: '1600000000x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HighMemory
+        exp_alerts:
+          - exp_labels:
+              job: nivida-api
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/HighMemory.md
+            exp_annotations:
+              summary: 'The process uses more than 1.5 GB of memory'
+  - name: HighMemory stays quiet
+    interval: 1m
+    input_series:
+      - series: 'process_resident_memory_bytes{job="nivida-api"}'
+        values: '400000000x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: HighMemory
+        exp_alerts: []
+  - name: LoginFailures fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_logins_total{outcome="invalid"}'
+        values: '0+90x40'
+      - series: 'nivida_logins_total{outcome="locked"}'
+        values: '0+30x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LoginFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/LoginFailures.md
+            exp_annotations:
+              summary: 'More than one failed login a second: someone may be guessing codes'
+  - name: LoginFailures stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_logins_total{outcome="invalid"}'
+        values: '0+6x40'
+      - series: 'nivida_logins_total{outcome="success"}'
+        values: '0+90x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: LoginFailures
+        exp_alerts: []
+  - name: QueueBacklog fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_queue_jobs_pending{topic="match.found"}'
+        values: '1500x40'
+      - series: 'nivida_queue_jobs_pending{topic="tender.collected"}'
+        values: '600x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: QueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/QueueBacklog.md
+            exp_annotations:
+              summary: 'More than 2000 jobs wait in the queue'
+  - name: QueueBacklog stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_queue_jobs_pending{topic="match.found"}'
+        values: '1500x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: QueueBacklog
+        exp_alerts: []
+  - name: OldJobWaiting fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_queue_oldest_pending_age_seconds{topic="match.found"}'
+        values: '1000x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OldJobWaiting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/OldJobWaiting.md
+            exp_annotations:
+              summary: 'A job has been waiting for more than 15 minutes'
+  - name: OldJobWaiting stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_queue_oldest_pending_age_seconds{topic="match.found"}'
+        values: '60x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: OldJobWaiting
+        exp_alerts: []
+  - name: DeadJobs fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_queue_jobs_processed_total{topic="match.found", outcome="dead"}'
+        values: '0+1x70'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: DeadJobs
+        exp_alerts:
+          - exp_labels:
+              topic: match.found
+              outcome: dead
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/DeadJobs.md
+            exp_annotations:
+              summary: 'More than 10 match.found jobs failed for good in the last hour'
+  - name: DeadJobs stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_queue_jobs_processed_total{topic="match.found", outcome="dead"}'
+        values: '0x30 1x40'
+      - series: 'nivida_queue_jobs_processed_total{topic="match.found", outcome="success"}'
+        values: '0+9x70'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: DeadJobs
+        exp_alerts: []
+  - name: SourceBlocked fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_collector_runs_total{source="gem", status="blocked"}'
+        values: '0x10 1x10 2x10 3x40'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: SourceBlocked
+        exp_alerts:
+          - exp_labels:
+              source: gem
+              status: blocked
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SourceBlocked.md
+            exp_annotations:
+              summary: 'gem refused the collector 3 times in the last hour'
+  - name: SourceBlocked stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_collector_runs_total{source="gem", status="blocked"}'
+        values: '0x10 1x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: SourceBlocked
+        exp_alerts: []
+  - name: SourceStale fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_collector_last_success_timestamp_seconds{source="gem"}'
+        values: '0x500'
+      - series: 'nivida_collector_source_paused{source="gem"}'
+        values: '0x500'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: SourceStale
+        exp_alerts:
+          - exp_labels:
+              source: gem
+              severity: critical
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/SourceStale.md
+            exp_annotations:
+              summary: 'No good run of gem for more than 6 hours'
+  - name: SourceStale stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_collector_last_success_timestamp_seconds{source="gem"}'
+        values: '0x500'
+      - series: 'nivida_collector_source_paused{source="gem"}'
+        values: '1x500'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: SourceStale
+        exp_alerts: []
+  - name: LayoutChanged fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_collector_runs_total{source="gem", status="layout_changed"}'
+        values: '0x10 1x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LayoutChanged
+        exp_alerts:
+          - exp_labels:
+              source: gem
+              status: layout_changed
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/LayoutChanged.md
+            exp_annotations:
+              summary: 'The page of gem changed; the collector cannot read it'
+  - name: LayoutChanged stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_collector_runs_total{source="gem", status="layout_changed"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: LayoutChanged
+        exp_alerts: []
+  - name: AIErrors fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_ai_extraction_failures_total{reason="timeout"}'
+        values: '0+3x60'
+      - series: 'nivida_processor_tenders_total{result="new"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: AIErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AIErrors.md
+            exp_annotations:
+              summary: 'The AI fails for more than 20% of the tenders'
+  - name: AIErrors stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_ai_extraction_failures_total{reason="timeout"}'
+        values: '0+1x60'
+      - series: 'nivida_processor_tenders_total{result="new"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: AIErrors
+        exp_alerts: []
+  - name: AIBudget fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_ai_cost_rupees_total'
+        values: '0+1x1500'
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: AIBudget
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AIBudget.md
+            exp_annotations:
+              summary: 'The AI cost more than 80% of the daily budget in the last 24 hours'
+  - name: AIBudget stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_ai_cost_rupees_total'
+        values: '0+0.1x1500'
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: AIBudget
+        exp_alerts: []
+  - name: AlertFailureRate fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_alerts_sent_total{channel="email", outcome="sent"}'
+        values: '0+8x120'
+      - series: 'nivida_alerts_sent_total{channel="email", outcome="failed"}'
+        values: '0+2x120'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: AlertFailureRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AlertFailureRate.md
+            exp_annotations:
+              summary: 'More than 10% of the alerts to users fail'
+  - name: AlertFailureRate stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_alerts_sent_total{channel="email", outcome="sent"}'
+        values: '0+95x120'
+      - series: 'nivida_alerts_sent_total{channel="email", outcome="failed"}'
+        values: '0+5x120'
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: AlertFailureRate
+        exp_alerts: []
+  - name: AlertTooLate fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_alert_delay_seconds_bucket{channel="email", le="1800"}'
+        values: '0+50x150'
+      - series: 'nivida_alert_delay_seconds_bucket{channel="email", le="3600"}'
+        values: '0+100x150'
+      - series: 'nivida_alert_delay_seconds_bucket{channel="email", le="+Inf"}'
+        values: '0+100x150'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AlertTooLate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/AlertTooLate.md
+            exp_annotations:
+              summary: 'The slowest 5% of the alerts reach users after more than 30 minutes'
+  - name: AlertTooLate stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_alert_delay_seconds_bucket{channel="email", le="1800"}'
+        values: '0+99x150'
+      - series: 'nivida_alert_delay_seconds_bucket{channel="email", le="3600"}'
+        values: '0+100x150'
+      - series: 'nivida_alert_delay_seconds_bucket{channel="email", le="+Inf"}'
+        values: '0+100x150'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AlertTooLate
+        exp_alerts: []
+  - name: RelevantRateDrop fires
+    interval: 1m
+    input_series:
+      - series: 'nivida_feedback_relevant_ratio'
+        values: '0.3x1700'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: RelevantRateDrop
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              runbook_url: https://github.com/mukeshsingh1234/nivida-backend/blob/main/docs/runbooks/RelevantRateDrop.md
+            exp_annotations:
+              summary: 'Users marked less than 40% of the tenders relevant in the last 7 days'
+  - name: RelevantRateDrop stays quiet
+    interval: 1m
+    input_series:
+      - series: 'nivida_feedback_relevant_ratio'
+        values: '0.6x1700'
+    alert_rule_test:
+      - eval_time: 26h
+        alertname: RelevantRateDrop
+        exp_alerts: []
